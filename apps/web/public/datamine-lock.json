@@ -1,5 +1,5 @@
 {
-  "accepted_commit": "f35cb120151fa8fc65dc9b257ba06fb76b7cf52f",
+  "accepted_commit": "bf3b1a0a0a8b2cd3023f9db3185e0f6b86060669",
   "missing_object_groups": [],
   "ref": "master",
   "repository": "gszabi99/War-Thunder-Datamine",
@@ -131,7 +131,7 @@
     },
     {
       "path": "mis.vromfs.bin_u/gamedata/missions/templates/air_templates/nuclear_escalation_template.blkx",
-      "sha": "e92e9d399247c76d5ceb50de2ae46a0c174839c6",
+      "sha": "d4dbaacb087943761a5eabe455d2daf500648619",
       "used_for_generation": true
     },
     {
@@ -156,7 +156,7 @@
     },
     {
       "path": "lang.vromfs.bin_u/lang/units.csv",
-      "sha": "5d1f0b12e90628385bcca7f51fd8570f8ee0a712",
+      "sha": "dc163f225a9dce6a28059cc7b8e7ae2640dbaf6d",
       "used_for_generation": true
     },
     {
