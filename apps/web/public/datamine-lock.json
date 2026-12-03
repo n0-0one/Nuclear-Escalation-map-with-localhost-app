@@ -1,5 +1,5 @@
 {
-  "accepted_commit": "bf3b1a0a0a8b2cd3023f9db3185e0f6b86060669",
+  "accepted_commit": "38342891db660865eb2ffe36fe4b99008e3c513a",
   "missing_object_groups": [],
   "ref": "master",
   "repository": "gszabi99/War-Thunder-Datamine",
@@ -156,7 +156,7 @@
     },
     {
       "path": "lang.vromfs.bin_u/lang/units.csv",
-      "sha": "dc163f225a9dce6a28059cc7b8e7ae2640dbaf6d",
+      "sha": "a43acf5f5dbc80bacf800d6c5d0a7af7ea3cb600",
       "used_for_generation": true
     },
     {
