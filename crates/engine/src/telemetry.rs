@@ -155,7 +155,10 @@ pub fn parse_map_obj(text: &str) -> Option<Vec<MapObj>> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        // The player's own mark can come as any type, even "ground_model" in the enemy's red.
+        let marked = type_name.contains("point_of_interest") || icon.contains("point_of_interest");
         let kind = match type_name {
+            _ if marked => Kind::Zone,
             "aircraft" => Kind::Aircraft,
             "ground_model" => Kind::Ground,
             t if t.contains("ship") || t.contains("boat") => Kind::Ground,
@@ -258,6 +261,15 @@ pub fn parse_state(text: &str) -> Option<Flight> {
     })
 }
 
+/// Text as people read it. The game puts invisible break marks between Chinese
+/// characters and no-break spaces after names, which no comparison would survive.
+pub fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' | '\u{ad}'))
+        .map(|c| if matches!(c, '\u{a0}' | '\u{202f}' | '\u{2007}') { ' ' } else { c })
+        .collect()
+}
+
 /// `/hudmsg?lastEvt=..&lastDmg=..` - the kill feed. Returns new lines.
 pub fn parse_hudmsg(text: &str) -> Option<Vec<HudLine>> {
     let value: Value = serde_json::from_str(text).ok()?;
@@ -274,7 +286,7 @@ pub fn parse_hudmsg(text: &str) -> Option<Vec<HudLine>> {
         };
         out.push(HudLine {
             id: line.get("id").and_then(Value::as_i64).unwrap_or(0),
-            text: msg.chars().take(400).collect(),
+            text: plain(msg).chars().take(400).collect(),
             time: num(line, "time"),
         });
     }
@@ -314,6 +326,22 @@ mod tests {
         assert_eq!(affiliation(&objects[1], true), Aff::Ally);
         assert_eq!(affiliation(&objects[2], false), Aff::Player);
         assert_eq!(objects[3].kind, Kind::Other);
+    }
+
+    #[test]
+    fn point_of_interest_is_never_a_vehicle() {
+        let objects = parse_map_obj(
+            r##"[{"type":"ground_model","color":"#fa0C00","icon":"point_of_interest","x":0.1,"y":0.1},
+                 {"type":"point_of_interest","color":"#fa0C00","icon":"point_of_interest","x":0.1,"y":0.1}]"##,
+        )
+        .unwrap();
+        assert!(objects.iter().all(|o| o.kind == Kind::Zone));
+    }
+
+    #[test]
+    fn invisible_marks_are_dropped_from_feed_lines() {
+        let lines = parse_hudmsg("{\"damage\":[{\"id\":7,\"msg\":\"Nick\u{a0}(F-15E) \u{51fb}\u{200b}\u{6bc1}\u{200b}\u{4e86} T-80BVM\",\"time\":12}]}").unwrap();
+        assert_eq!(lines[0].text, "Nick (F-15E) \u{51fb}\u{6bc1}\u{4e86} T-80BVM");
     }
 
     #[test]

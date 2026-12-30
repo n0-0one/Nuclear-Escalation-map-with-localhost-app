@@ -58,6 +58,9 @@ const PAIR_S: f64 = 12.0;
 /// vanishing counts as a kill. When a detecting aircraft flies away, a whole
 /// site drops off the map within a second or two of each other.
 const WITNESS_HOLD_S: f64 = 3.0;
+/// How long a repairable target whose destruction nobody saw still counts as
+/// destroyed after it was last found missing. A repair takes 15 minutes.
+const UNKNOWN_HOLD_S: f64 = 300.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -97,6 +100,8 @@ pub struct Unit {
     gone_by: f64,
     /// Decided only from its absence; a sighting then counts as a false call.
     by_absence: bool,
+    /// When it was last found missing although its surroundings were on the map.
+    missed_at: f64,
     /// A depot building (fuel tanks, ammo store, tank garage).
     pub building: bool,
     /// Index into `World::motions` for units that move (ships).
@@ -322,6 +327,7 @@ impl World {
                     destroyed_at: None,
                     gone_by: f64::NEG_INFINITY,
                     by_absence: false,
+                    missed_at: f64::NEG_INFINITY,
                     building: false,
                     mobile,
                 });
@@ -349,6 +355,7 @@ impl World {
                     destroyed_at: None,
                     gone_by: f64::NEG_INFINITY,
                     by_absence: false,
+                    missed_at: f64::NEG_INFINITY,
                     building: true,
                     mobile: None,
                 });
@@ -759,6 +766,25 @@ impl World {
         }
     }
 
+    /// Carries on after a while without news. The battle went on meanwhile, so
+    /// nothing that was being timed may count that time, and what was alive
+    /// then has to be seen again. What was destroyed stays destroyed.
+    pub fn resume(&mut self) {
+        self.recent_vanish.clear();
+        self.looks.fill(None);
+        self.friendly_since = None;
+        self.buildings_since = [None; 2];
+        self.occupied_since.fill(None);
+        self.marked.fill(None);
+        for unit in &mut self.units {
+            unit.lost_at = None;
+            if unit.status == Status::Alive && unit.proof != Proof::Manual {
+                unit.status = Status::Unknown;
+                unit.proof = Proof::None;
+            }
+        }
+    }
+
     /// Records that a unit is on the map right now.
     pub fn see(&mut self, index: u32, now: f64) -> bool {
         let unit = &mut self.units[index as usize];
@@ -801,7 +827,13 @@ impl World {
     /// When a destroyed unit is due back: (latest moment, whether the time of
     /// its destruction is really known).
     fn due(&self, unit: &Unit) -> Option<(f64, bool)> {
-        let own = |u: &Unit, after: f64| Some((u.gone_by + after, u.destroyed_at.is_some()));
+        let own = |u: &Unit, after: f64| {
+            let latest = u.gone_by + after;
+            // Nobody saw when it was destroyed, so it may be back any time now: the
+            // call holds only for a while after it was last found missing.
+            let known = u.destroyed_at.is_some();
+            Some((if known { latest } else { latest.min(u.missed_at + UNKNOWN_HOLD_S) }, known))
+        };
         if let Some(after) = unit.restore_s {
             return own(unit, after);
         }
@@ -911,6 +943,9 @@ impl World {
         for unit in &self.units {
             let enemy = usize::from(unit.team != self.my_team);
             if unit.building {
+                if enemy == 1 && unit.status == Status::Destroyed && !unit.visible(now) {
+                    continue;
+                }
                 built[enemy].0 += 1;
                 if unit.visible(now) {
                     built[enemy].1 += 1;
@@ -932,7 +967,8 @@ impl World {
         hold(&mut self.friendly_since, mine >= 8 && mine_seen * 4 >= mine);
         hold(&mut self.buildings_since[0], built[0].1 >= 3 && built[0].1 * 5 >= built[0].0);
         // Enemy buildings drawn far from anything the team sees: they are always drawn.
-        hold(&mut self.buildings_since[1], built[1].2 >= 4 && built[1].1 * 4 >= built[1].0);
+        // Then every standing one is, so most of those not known to be gone must be there.
+        hold(&mut self.buildings_since[1], built[1].2 >= 4 && built[1].1 * 2 >= built[1].0);
         let known_buildings = self.units.iter().filter(|u| u.building && u.team != self.my_team && u.seen_at.is_finite()).count() >= 3;
         let long = |since: Option<f64>, s: f64| since.is_some_and(|at| now - at >= s);
 
@@ -949,9 +985,13 @@ impl World {
             let building = self.units[i].building;
             if friendly || (building && long(self.buildings_since[1], 20.0)) {
                 let sent = if friendly && !building { self.friendly_since } else { self.buildings_since[usize::from(!friendly)] };
-                let unit = &self.units[i];
-                if !visible && unit.status != Status::Destroyed && long(sent, 8.0) && now - unit.seen_at > 6.0 {
-                    gone.push(index);
+                let unit = &mut self.units[i];
+                if !visible && long(sent, 8.0) && now - unit.seen_at > 6.0 {
+                    if unit.status == Status::Destroyed {
+                        unit.missed_at = now;
+                    } else {
+                        gone.push(index);
+                    }
                 }
                 continue;
             }
@@ -980,10 +1020,16 @@ impl World {
                 }
                 continue;
             }
-            let unit = &self.units[i];
-            if unit.status == Status::Destroyed || (building && !known_buildings) {
+            if self.units[i].status == Status::Destroyed {
+                if now - look.from >= wait {
+                    self.units[i].missed_at = now;
+                }
                 continue;
             }
+            if building && !known_buildings {
+                continue;
+            }
+            let unit = &self.units[i];
             // One neighbour far to one side says little: the edge of what the
             // team sees may run between the two.
             let needed = if cover == 2 {
@@ -1261,6 +1307,7 @@ impl World {
         let at = unit.lost_at.unwrap_or(now);
         unit.destroyed_at = Some(at);
         unit.gone_by = at;
+        unit.missed_at = now;
         unit.by_absence = false;
         unit.lost_at = None;
     }
@@ -1342,6 +1389,46 @@ impl World {
                     team,
                 });
                 KillOutcome::Unlocated(name)
+            }
+        }
+    }
+
+    /// Notes a kill from before this world existed. Nothing is decided yet: it may
+    /// even be the last battle's.
+    pub fn recall(&mut self, ids: &[String], team: Option<u8>, at: f64) {
+        if self.units.iter().any(|unit| self.fits(unit, ids, team)) {
+            self.pending.push_back(PendingKill { ids: ids.to_vec(), at, team });
+        }
+    }
+
+    /// The recalled kills are certain to be this battle's: where only one unit
+    /// can be meant, it was that one.
+    pub fn trust(&mut self) {
+        for kill in std::mem::take(&mut self.pending) {
+            let mut left = (0..self.units.len() as u32).filter(|&i| {
+                let unit = &self.units[i as usize];
+                self.fits(unit, &kill.ids, kill.team) && unit.status != Status::Destroyed
+            });
+            match (left.next(), left.next()) {
+                (Some(only), None) if self.units[only as usize].seen_at < kill.at + 1.0 => {
+                    self.destroy(only, Proof::Confirmed, kill.at)
+                }
+                _ => self.pending.push_back(kill),
+            }
+        }
+    }
+
+    /// Takes over what the user marked by hand in an earlier version of this world.
+    pub fn keep_marks(&mut self, old: &World) {
+        for unit in &mut self.units {
+            let marked = old.units.iter().find(|o| {
+                o.proof == Proof::Manual && (o.site, o.slot, &o.id) == (unit.site, unit.slot, &unit.id)
+            });
+            if let Some(o) = marked {
+                unit.status = o.status;
+                unit.proof = o.proof;
+                unit.destroyed_at = o.destroyed_at;
+                unit.gone_by = o.gone_by;
             }
         }
     }

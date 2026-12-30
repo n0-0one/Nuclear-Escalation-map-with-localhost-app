@@ -17,8 +17,8 @@ pub struct Link {
     base: String,
     last_dmg: i64,
     tick: u64,
-    /// Last map generation, to restart the kill-feed cursor on a new battle.
-    generation: Option<i64>,
+    /// The last poll showed no battle, so the next one may be on another map.
+    quiet: bool,
 }
 
 impl Link {
@@ -40,7 +40,7 @@ impl Link {
             base: base.trim_end_matches('/').to_string(),
             last_dmg: 0,
             tick: 0,
-            generation: None,
+            quiet: true,
         }
     }
 
@@ -88,21 +88,23 @@ impl Link {
         self.tick += 1;
         let mut frame = Frame::default();
         let Some(objects) = self.get("/map_obj.json") else {
-            return frame; // game not running
+            // Not running, or too busy to answer. A restarted game numbers its
+            // messages from 1 again, so ask for all of them next time; the
+            // engine skips the ones it has had.
+            self.last_dmg = 0;
+            self.quiet = true;
+            return frame;
         };
         frame.reachable = true;
         frame.objects = telemetry::parse_map_obj(&objects);
-        if self.tick % 4 == 1 {
+        let quiet = frame.objects.as_ref().map_or(true, |list| list.len() < 2);
+        // Positions mean nothing without the bounds of the map they are on.
+        if self.tick % 4 == 1 || (self.quiet && !quiet) {
             frame.map_info = self
                 .get("/map_info.json")
                 .and_then(|t| telemetry::parse_map_info(&t));
-            if let Some(Some(info)) = &frame.map_info {
-                if self.generation.is_some_and(|g| g != info.generation) {
-                    self.last_dmg = 0;
-                }
-                self.generation = Some(info.generation);
-            }
         }
+        self.quiet = quiet;
         if self.tick % 2 == 0 {
             if let Some(lines) = self
                 .get(&format!("/hudmsg?lastEvt=0&lastDmg={}", self.last_dmg))

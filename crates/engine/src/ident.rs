@@ -207,6 +207,15 @@ impl Identifier {
         self.diagnostics = Diagnostics::default();
     }
 
+    /// Whether these airfields are where this map has its runways.
+    pub fn runways_fit(&self, level: usize, airfields: &[V2]) -> bool {
+        let runways = &self.index[level].runways;
+        airfields.len() >= 2
+            && airfields
+                .iter()
+                .all(|p| runways.iter().any(|(q, _)| q.dist(*p) < RUNWAY_MATCH_M))
+    }
+
     pub fn see_airfields(&mut self, airfields: Vec<(V2, Aff)>) {
         if airfields.len() != self.airfields.len()
             || airfields

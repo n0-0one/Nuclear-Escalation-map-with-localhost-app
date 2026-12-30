@@ -133,7 +133,8 @@ def unit_tables(dm: Datamine, wanted: set[str]) -> tuple[dict, dict, dict]:
     header, rows = read_csv(dm, "lang.vromfs.bin_u/lang/units.csv")
     languages = [(index, name) for index, name in enumerate(header) if index and name and name not in LANG_SKIP]
     english = next((index for index, name in languages if name == "English"), 1)
-    wanted_keys = {unit_id.rsplit("/", 1)[-1]: unit_id for unit_id in wanted}
+    # the language files write some ids with capital letters ("germ_flakpz_1a2_Gepard")
+    wanted_keys = {unit_id.rsplit("/", 1)[-1].lower(): unit_id for unit_id in wanted}
 
     display: dict[str, dict[str, str]] = {}
     hud: dict[str, set[str]] = {}
@@ -148,7 +149,7 @@ def unit_tables(dm: Datamine, wanted: set[str]) -> tuple[dict, dict, dict]:
         base, kind = match.group(1), match.group(2)
         if kind == "shop" and row[english]:
             shop[base] = row[english]
-        unit_id = wanted_keys.get(base)
+        unit_id = wanted_keys.get(base.lower())
         if unit_id is None:
             continue
         if row[english]:

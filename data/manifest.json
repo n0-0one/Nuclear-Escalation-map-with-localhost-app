@@ -40,8 +40,8 @@
  ],
  "files": {
   "core.json": {
-   "sha256": "6332b0d7abed6ea2e62fc84ffafe76c36cdbe18d06346a6138bbb1db0dcb6e96",
-   "bytes": 266918
+   "sha256": "b486a08e74e91c7e67664b04e421637b955858c1870618903cd09e9a9936d1ef",
+   "bytes": 269083
   },
   "icons.json": {
    "sha256": "ff3279c105714efc182c469d642c21b47ea90f2060ed1d8730aa3e66ebde2871",
@@ -882,5 +882,5 @@
    "sha": "f65499df14c7435f2de482a024d796fcabea6d14"
   }
  ],
- "generated": "2026-12-30T16:25:01Z"
+ "generated": "2026-12-30T20:50:46Z"
 }

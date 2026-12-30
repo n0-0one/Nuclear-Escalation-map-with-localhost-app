@@ -340,7 +340,12 @@ impl Pack {
     /// Loads and sanity-checks a pack. A level that fails to parse is skipped
     /// rather than taking the whole app down.
     pub fn load(dir: &Path) -> Result<Pack, PackError> {
-        let core: Core = read_json(&dir.join("core.json"))?;
+        let mut core: Core = read_json(&dir.join("core.json"))?;
+        // written the way feed lines are read
+        core.hud.names = std::mem::take(&mut core.hud.names)
+            .into_iter()
+            .map(|(name, ids)| (crate::telemetry::plain(&name), ids))
+            .collect();
         if core.schema != SCHEMA {
             return Err(PackError(format!(
                 "data pack schema {} is not supported (expected {SCHEMA})",

@@ -6,7 +6,7 @@ use crate::geo::{Grid, MapFrame, V2};
 use crate::ident::{Confidence, Identifier, Manual};
 use crate::pack::{Pack, Site};
 use crate::roads::RoadGraph;
-use crate::telemetry::{affiliation, Aff, Flight, Frame, Kind, MapInfo, Vehicle};
+use crate::telemetry::{affiliation, Aff, Flight, Frame, Kind, MapInfo, MapObj, Vehicle};
 use crate::world::{killer_team, parse_kill, KillOutcome, Proof, Status, World};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -252,7 +252,7 @@ pub struct DiagView {
 
 /// What one of the map's marks is: "poi" (the player's point of interest),
 /// "aim" (an aiming point) or "zone" (anything else).
-fn mark_kind(obj: &crate::telemetry::MapObj) -> &'static str {
+fn mark_kind(obj: &MapObj) -> &'static str {
     let key = format!("{} {}", obj.type_name, obj.icon).to_lowercase();
     if key.contains("interest") {
         return "poi";
@@ -277,6 +277,29 @@ fn is_structure_icon(icon: &str) -> bool {
     ["structure", "storage", "building", "fortification", "factory", "depot", "warehouse", "bunker"].iter().any(|word| icon.contains(word))
 }
 
+/// Now and then the game shows nothing of a running battle: while the player
+/// changes aircraft, while it loads, or because an answer got lost. Going from
+/// one battle to the next takes longer than this, so shorter gaps mean nothing.
+const GAP_S: f64 = 20.0;
+
+/// A battle put aside after a longer gap. The kill feed carries the battle's
+/// clock; if it simply went on, this is still the same battle.
+struct Aside {
+    world: World,
+    convoys: Convoys,
+    clock_offset: f64,
+    last_line: f64,
+    /// The feed has shown that it is the same battle.
+    same: bool,
+}
+
+/// A ground kill the feed has reported in this battle.
+struct Reported {
+    ids: Vec<String>,
+    victim_team: Option<u8>,
+    at: f64,
+}
+
 struct Other {
     p: V2,
     dir: V2,
@@ -297,10 +320,17 @@ pub struct Engine {
     convoy_team: HashMap<String, u8>,
     now: f64,
     reachable: bool,
+    /// When the game last answered, and when it last showed a battle.
+    answered_at: f64,
     battle_seen_at: f64,
-    no_battle_since: Option<f64>,
     map_info: Option<MapInfo>,
-    generation: Option<i64>,
+    aside: Option<Aside>,
+    /// Every ground kill of this battle so far, to start from when the battle is
+    /// recognised late or recognised better.
+    kills: Vec<Reported>,
+    /// The world was started from `kills` that may still be the last battle's;
+    /// the next line's clock tells.
+    unproven: bool,
     vehicle: Option<Vehicle>,
     flight: Flight,
     player: Option<(V2, V2)>,
@@ -393,10 +423,12 @@ impl Engine {
             building_icons: Default::default(),
             now: 0.0,
             reachable: false,
+            answered_at: f64::NEG_INFINITY,
             battle_seen_at: f64::NEG_INFINITY,
-            no_battle_since: None,
             map_info: None,
-            generation: None,
+            aside: None,
+            kills: Vec::new(),
+            unproven: false,
             vehicle: None,
             flight: Flight::default(),
             player: None,
@@ -435,8 +467,58 @@ impl Engine {
 
     /// Forgets everything about the current battle.
     pub fn reset_battle(&mut self) {
+        self.aside = None;
+        self.last_hud_id = 0;
+        self.start_afresh();
+    }
+
+    /// Begins a new battle, but remembers the last one in case it is the same.
+    fn put_aside(&mut self) {
+        let (last_line, known) = (self.last_hud_time, self.world.is_some());
+        if let (true, Some(clock_offset)) = (known, self.clock_offset) {
+            self.aside = self.world.take().map(|world| Aside {
+                world,
+                convoys: std::mem::replace(&mut self.convoys, Convoys::new()),
+                clock_offset,
+                last_line,
+                same: false,
+            });
+        }
+        self.start_afresh();
+        if known {
+            self.push_log("info", "New battle detected.".into(), None);
+        }
+    }
+
+    /// Goes back to the battle that was put aside, once the feed has shown that
+    /// it is this one and the map agrees.
+    fn take_back(&mut self) {
+        let same = |a: &World, b: &World| {
+            (a.level, a.variant, a.era, a.my_team) == (b.level, b.variant, b.era, b.my_team)
+        };
+        let fits = matches!((&self.aside, &self.world), (Some(aside), Some(world)) if aside.same && same(&aside.world, world));
+        if !fits {
+            return;
+        }
+        if let Some(aside) = self.aside.take() {
+            self.world = Some(aside.world);
+            self.convoys = aside.convoys;
+            self.unproven = false;
+            if let Some(world) = &mut self.world {
+                world.resume();
+                for kill in &self.kills {
+                    world.kill_feed(&kill.ids, kill.victim_team, kill.at, &self.pack.core);
+                }
+            }
+            self.push_log("info", "Still the same battle: what was known is back.".into(), None);
+        }
+    }
+
+    fn start_afresh(&mut self) {
         self.ident.reset();
         self.world = None;
+        self.kills.clear();
+        self.unproven = false;
         self.convoys = Convoys::new();
         self.clock_offset = None;
         self.last_hud_time = f64::NEG_INFINITY;
@@ -547,7 +629,21 @@ impl Engine {
         match wanted {
             Some((level, variant, era, team)) => {
                 let same_layout = current.is_some_and(|c| (c.0, c.1) == (level, variant));
-                self.world = Some(World::build(&self.pack, level, variant, era, team));
+                let mut world = World::build(&self.pack, level, variant, era, team);
+                for kill in &self.kills {
+                    world.recall(&kill.ids, kill.victim_team, kill.at);
+                }
+                match self.world.take() {
+                    // only its bracket or side was corrected
+                    Some(old) => {
+                        if same_layout {
+                            world.keep_marks(&old);
+                        }
+                        world.trust();
+                    }
+                    None => self.unproven = !self.kills.is_empty(),
+                }
+                self.world = Some(world);
                 if !same_layout {
                     let lvl = &self.pack.levels[level];
                     let mut graph = RoadGraph::build(&lvl.road_file);
@@ -566,20 +662,52 @@ impl Engine {
                     format!("Battle recognised: {name}, {era_label}, team {team}."),
                     None,
                 );
+                self.take_back();
             }
-            None => self.world = None,
+            // Not enough to go on right now is no reason to forget the battle.
+            None => {}
         }
+    }
+
+    /// The game can say "no map" in the middle of a battle. If that is all it has
+    /// ever said, the runways tell which map this is.
+    fn guess_map(&self, objects: &[MapObj]) -> Option<MapInfo> {
+        (0..self.pack.levels.len()).find_map(|li| {
+            let bounds = self.pack.levels[li].bounds;
+            let map = MapFrame::from_bounds(bounds);
+            let airfields: Vec<V2> = objects
+                .iter()
+                .filter(|o| o.kind == Kind::Airfield)
+                .map(|o| map.to_world(o.x, o.y).lerp(map.to_world(o.ex, o.ey), 0.5))
+                .collect();
+            self.ident.runways_fit(li, &airfields).then(|| MapInfo {
+                min: [bounds[0], bounds[1]],
+                max: [bounds[2], bounds[3]],
+                grid_zero: None,
+                grid_steps: None,
+                generation: 0,
+            })
+        })
     }
 
     /// Feeds one poll of the game. `now` is seconds on any steady clock.
     pub fn ingest(&mut self, frame: &Frame, now: f64) {
         self.now = now;
-        self.reachable = frame.reachable;
         self.seq += 1;
+        if frame.reachable {
+            self.answered_at = now;
+        }
+        // one lost answer does not mean the game was closed
+        self.reachable = now - self.answered_at < 4.0;
         if !frame.reachable {
             self.convoys.update(now, &[], false, self.battle_t());
             return;
         }
+        // In a battle there are always airfields, vehicles or zones on the map.
+        let objects = frame.objects.as_ref().filter(|list| {
+            list.iter()
+                .any(|o| matches!(o.kind, Kind::Airfield | Kind::Ground | Kind::Zone))
+        });
         if let Some(status) = &frame.mission_status {
             self.mission_status = status.clone();
         }
@@ -592,38 +720,62 @@ impl Engine {
         if let Some(flight) = &frame.flight {
             self.flight = flight.clone();
         }
-        if let Some(info) = &frame.map_info {
-            match info {
-                Some(info) => {
-                    if self.generation.is_some_and(|g| g != info.generation) {
-                        self.reset_battle();
-                        self.push_log("info", "New battle detected.".into(), None);
-                    }
-                    self.generation = Some(info.generation);
-                    if self.map_info.as_ref() != Some(info) {
-                        self.map_info = Some(info.clone());
-                        self.ident.mark_dirty();
-                    }
-                    self.no_battle_since = None;
-                }
-                None => {
-                    let since = *self.no_battle_since.get_or_insert(now);
-                    if now - since > 3.0 && self.map_info.is_some() {
-                        self.map_info = None;
-                        self.generation = None;
-                        self.reset_battle();
-                        self.push_log("info", "Battle ended.".into(), None);
-                    }
-                }
+        // "No map" is not a sign that a battle ended: the game also says so in the
+        // middle of one. And its map counter goes up on a change of aircraft.
+        if let Some(Some(info)) = &frame.map_info {
+            let moved = self
+                .map_info
+                .as_ref()
+                .is_some_and(|old| old.min != info.min || old.max != info.max);
+            if moved {
+                self.put_aside();
+            }
+            if self.map_info.as_ref() != Some(info) {
+                self.map_info = Some(info.clone());
+                self.ident.mark_dirty();
             }
         }
+        if let Some(objects) = objects {
+            let gap = now - self.battle_seen_at;
+            if gap > GAP_S {
+                self.put_aside();
+            } else if let (true, Some(world)) = (gap > 2.5, &mut self.world) {
+                world.resume();
+            }
+            self.battle_seen_at = now;
+            if self.map_info.is_none() {
+                self.map_info = self.guess_map(objects);
+            }
+        } else if now - self.battle_seen_at > 3.0 {
+            self.player = None;
+            self.others.clear();
+        }
 
+        // Message numbers only go up while the game runs. Lower ones: it was restarted.
+        if frame.hud.iter().map(|l| l.id).max().is_some_and(|id| id < self.last_hud_id) {
+            self.reset_battle();
+        }
         // The kill feed first: its lines explain icons that vanish this frame.
         for line in &frame.hud {
+            if line.id > 0 && line.id <= self.last_hud_id {
+                continue; // read before
+            }
             if let Some(time) = line.time {
+                if let Some(aside) = &mut self.aside {
+                    let clock = now - aside.clock_offset;
+                    if time >= aside.last_line - 5.0 && time <= clock + 10.0 {
+                        aside.same = true;
+                    } else {
+                        self.aside = None;
+                    }
+                    self.take_back();
+                }
                 if time < self.last_hud_time - 60.0 {
-                    self.reset_battle();
-                    self.push_log("info", "New battle detected.".into(), None);
+                    let had = self.world.is_some();
+                    self.start_afresh();
+                    if had {
+                        self.push_log("info", "New battle detected.".into(), None);
+                    }
                 }
                 self.last_hud_time = time;
                 let offset = now - time;
@@ -641,11 +793,18 @@ impl Engine {
             };
             self.feed_kills += 1;
             self.ident.see_kill(&ids);
+            let victim_team = killer_team(&line.text, &self.pack).map(|t| 3 - t);
+            let at = line.time.zip(self.clock_offset).map_or(now, |(t, offset)| (t + offset).min(now));
+            if self.kills.len() < 600 {
+                self.kills.push(Reported { ids: ids.clone(), victim_team, at });
+            }
             let Some(world) = &mut self.world else {
                 continue;
             };
+            if std::mem::take(&mut self.unproven) {
+                world.trust(); // the clock went on from those kills: they are this battle's
+            }
             let my_team = world.my_team;
-            let victim_team = killer_team(&line.text, &self.pack).map(|t| 3 - t);
             match world.kill_feed(&ids, victim_team, now, &self.pack.core) {
                 KillOutcome::Located(site, name) => {
                     let s =
@@ -691,11 +850,8 @@ impl Engine {
         }
 
         let mut contacts: Vec<Contact> = Vec::new();
-        let fresh = frame.objects.is_some();
-        if let Some(objects) = &frame.objects {
-            if !objects.is_empty() {
-                self.battle_seen_at = now;
-            }
+        let fresh = objects.is_some();
+        if let Some(objects) = objects {
             if let Some(map) = self.frame() {
                 let swapped = self.settings.colors_swapped;
                 let mut airfields = Vec::new();
@@ -741,11 +897,11 @@ impl Engine {
                             blink: obj.blink,
                         }),
                         Kind::Zone | Kind::Other => {
-                            if aff == Aff::Player {
+                            // The player's own marks: the point of interest and aiming points.
+                            let kind = mark_kind(obj);
+                            if aff == Aff::Player && kind != "poi" {
                                 self.player = Some((p, dir));
                             } else {
-                                // The player's own marks: the point of interest and aiming points.
-                                let kind = mark_kind(obj);
                                 if let (true, Aff::Ally | Aff::Enemy) = (kind == "zone", aff) {
                                     zones.push((p, aff));
                                 }
