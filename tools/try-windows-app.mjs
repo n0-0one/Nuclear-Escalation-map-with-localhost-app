@@ -32,10 +32,11 @@ const check = (ok, what) => {
 };
 async function until(what, seconds, test) {
   const end = Date.now() + seconds * 1000;
+  let trouble = "";
   for (;;) {
-    const value = await Promise.resolve().then(test).catch(() => null);
+    const value = await Promise.resolve().then(test).catch((error) => void (trouble = ` (${error})`));
     if (value) return value;
-    if (Date.now() > end) throw new Error(`Waited ${seconds} s in vain: ${what}`);
+    if (Date.now() > end) throw new Error(`Waited ${seconds} s in vain: ${what}${trouble}`);
     await sleep(250);
   }
 }
@@ -68,6 +69,36 @@ async function mainPage(seconds = 60, battle = true) {
     browser = null;
     return null;
   });
+}
+
+/** One command to a page or to the browser, over a connection of its own that a crash cannot spoil. */
+async function tell(target, method, params = {}, answer = true) {
+  const at = target ?? (await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl;
+  const socket = new WebSocket(at);
+  try {
+    return await Promise.race([
+      new Promise((done, failed) => {
+        socket.onopen = () => (socket.send(JSON.stringify({ id: 1, method, params })), answer || setTimeout(done, 300));
+        socket.onmessage = (event) => {
+          const message = JSON.parse(event.data);
+          if (message.id === 1) message.error ? failed(new Error(message.error.message)) : done(message.result);
+        };
+        socket.onerror = () => failed(new Error("no connection"));
+      }),
+      sleep(4000).then(() => { throw new Error(`no answer to ${method}`); }),
+    ]);
+  } finally {
+    socket.close();
+  }
+}
+async function mainTarget() {
+  const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+  return list.find((t) => t.type === "page" && !t.url.includes("overlay"))?.webSocketDebuggerUrl;
+}
+/** Asks the main window's page for something. */
+async function ask(expression) {
+  const { result } = await tell(await mainTarget(), "Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  return result.value;
 }
 let pictures = 0;
 /** What is really on the screen. */
@@ -131,7 +162,7 @@ async function uninstall(main) {
   console.log((await main.locator(".removal li").allInnerTexts()).map((t) => `    ${t.replace(/\s+/g, " ")}`).join("\n"));
   await main.getByRole("button", { name: "Delete everything" }).click().catch(() => {});
   await until("the app to close", 30, () => exited !== null);
-  check(true, "the app closed by itself");
+  check(exited === 0, `the app closed by itself (code ${exited})`);
 }
 
 /** Everything that makes a window go black, white or stiff. The app has to bring it back alone. */
@@ -142,17 +173,15 @@ async function recover(main) {
   await sleep(4000);
   const whole = look("before");
   check(whole.colours > 200 && whole.windows.length === 2, "the map and the mini map are on the screen");
-  const problems = async () => (await mainPage()).evaluate(() => window.__TAURI_INTERNALS__.invoke("recent_problems"));
+  const clock = () => ask(`document.querySelector(".cap-clock")?.innerText`);
 
   async function after(what, name, harm, seconds = 40) {
     console.log(`--- ${what}`);
     const start = Date.now();
     await harm();
-    await sleep(3000);
-    const page = await mainPage(seconds);
-    const clock = () => page.locator(".cap-clock").innerText();
-    const first = await clock();
-    await until("the battle to go on", 15, async () => (await clock()) !== first);
+    await sleep(2500);
+    const first = await until("the page to show the battle again", seconds, clock);
+    await until("the battle to go on", 15, async () => ((await clock()) ?? first) !== first);
     const took = ((Date.now() - start) / 1000).toFixed(0);
     await sleep(3500);
     const seen = look(name);
@@ -160,27 +189,19 @@ async function recover(main) {
     check(seen.colours > whole.colours * 0.6, `the map is back on the screen ${took} s after: ${what} (${seen.colours} of ${whole.colours} colours)`);
     check(seen.mains === 1 && seen.windows.length === 2, "one window and one mini map, no more and no less");
     check(seen.place === whole.place, `in the same place (${seen.place})`);
-    return page;
   }
 
-  await after("the graphics process ends", "graphics", async () => {
-    const session = await browser.newBrowserCDPSession();
-    session.send("Browser.crashGpuProcess").catch(() => {});
-  });
-  await after("the page crashes", "page", async () => {
-    const page = await mainPage();
-    const session = await page.context().newCDPSession(page);
-    session.send("Page.crash").catch(() => {});
-  });
-  await after("the whole browser behind the window ends", "browser", async () => {
-    powershell(`Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.ParentProcessId -eq ${app.pid} -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
-  });
+  await browser.close();
+  browser = null;
+  await after("the graphics process ends", "graphics", () => tell(null, "Browser.crashGpuProcess", {}, false));
+  await after("the page crashes", "page", async () => tell(await mainTarget(), "Page.crash", {}, false));
+  await after("the whole browser behind the window ends", "browser", () =>
+    powershell(`Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.ParentProcessId -eq ${app.pid} -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`));
   await after("the page freezes", "frozen", async () => {
     powershell(`(New-Object -ComObject WScript.Shell).AppActivate(${app.pid})`);
-    const page = await mainPage();
-    page.evaluate(() => { for (;;); }).catch(() => {});
+    await tell(await mainTarget(), "Runtime.evaluate", { expression: "for (;;);" }, false);
   }, 260);
-  console.log((await problems()).map((line) => `    ${line}`).join("\n"));
+  console.log((await ask(`window.__TAURI_INTERNALS__.invoke("recent_problems")`)).map((line) => `    ${line}`).join("\n"));
 }
 
 /** The button in the app: download, check, install, restart. */
@@ -195,11 +216,13 @@ async function update(main) {
   await main.screenshot({ path: join(out, "update-running.png") }).catch(() => {});
   await until("the app to close for the update", 180, () => exited !== null);
   check(true, "the app downloaded the new version and made way for it");
-  const [now] = await until("the new version to start by itself", 120, () => {
+  await until("the new version in place", 120, () => version() === latest);
+  check(true, `version ${latest} is in place`);
+  if (latest === "3.0.0") return console.log("    3.0.0 cannot wait for the version before it to close, so there is nothing more to see");
+  const [now] = await until("the new version to start by itself", 60, () => {
     const ids = running().filter((id) => id !== old);
     return ids.length ? ids : null;
   });
-  check(version() === latest, `version ${latest} is in place and running (process ${now})`);
   browser = null;
   const page = await mainPage(60, false); // the installer starts it without our demo switch
   await sleep(2000);

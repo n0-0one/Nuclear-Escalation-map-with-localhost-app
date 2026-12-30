@@ -2,14 +2,21 @@ name: Try the Windows checks (temporary)
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/try.yml", "tools/try-windows-app.mjs", "tools/find-traces.ps1"]
+    paths: [".github/workflows/try.yml"]
 permissions:
   contents: read
   actions: read
+env:
+  BUILD: "52859390243"
 jobs:
   try:
+    name: Try ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [installed, installed again, recovery, update]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,37 +26,29 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 52837888426 -n nuclear-thunder-live-windows -D out && ls -la out && npm install --no-save --no-package-lock --prefix tools playwright-core@1.55
-      - name: Installed copy
+        run: gh run download "$BUILD" -n nuclear-thunder-live-windows -D out && npm install --no-save --no-package-lock --prefix tools playwright-core@1.55 > /dev/null
+      - name: Try it
         shell: pwsh
         run: |
           reg.exe add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v "*" /t REG_SZ /d "--remote-debugging-port=9333" /f
-          $p = Start-Process -FilePath out/Nuclear-Thunder-Live-Setup.exe -ArgumentList "/S" -PassThru; $p.WaitForExit(200000) | Out-Null
-          $exe = (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live") -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
-          Push-Location tools
-          node try-windows-app.mjs $exe ../out/screenshots --uninstall
-          $code = $LASTEXITCODE
-          Pop-Location
-          ./tools/find-traces.ps1
-          if ($code -ne 0) { throw "The installed app did not pass." }
-      - name: Portable copy
+          ./tools/try-windows.ps1 ("${{ matrix.part }}" -split " ")[0]
+      - name: What crashed
         if: always()
         shell: pwsh
         run: |
-          $place = Join-Path $env:USERPROFILE "Downloads\my things"
-          New-Item -ItemType Directory -Force $place | Out-Null
-          Expand-Archive out/Nuclear-Thunder-Live-Portable.zip $place
-          Set-Content (Join-Path $place "holiday.txt") "mine"
-          Push-Location tools
-          node try-windows-app.mjs (Join-Path $place "Nuclear-Thunder-Live/Nuclear-Thunder-Live.exe") ../out/screenshots --uninstall
-          $code = $LASTEXITCODE
-          Pop-Location
-          ./tools/find-traces.ps1
-          if (-not (Test-Path (Join-Path $place "holiday.txt"))) { throw "Deleted a foreign file." }
-          if ($code -ne 0) { throw "The portable app did not pass." }
+          $dumps = @(Get-ChildItem "$env:LOCALAPPDATA\CrashDumps" -Filter *.dmp -ErrorAction SilentlyContinue)
+          $dumps | ForEach-Object { "$($_.Name) $($_.LastWriteTimeUtc.ToString('o')) $($_.Length)" }
+          New-Item -ItemType Directory -Force out/dumps | Out-Null
+          $dumps | Copy-Item -Destination out/dumps
+          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue
+          "debugger: $($cdb.FullName)"
+          if ($cdb) { $dumps | ForEach-Object { & $cdb.FullName -z $_.FullName -c ".ecxr; k 40; !analyze -v; q" 2>&1 | Select-Object -Last 140 } }
+          Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error" } -MaxEvents 5 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('o')) $($_.Message)" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-screenshots
-          path: out/screenshots
+          name: try ${{ matrix.part }}
+          path: |
+            out/screenshots
+            out/dumps
           if-no-files-found: ignore
