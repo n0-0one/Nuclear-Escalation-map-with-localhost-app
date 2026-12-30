@@ -61,12 +61,17 @@ fn safe_relative(path: &str) -> Option<PathBuf> {
 }
 
 pub fn agent() -> Result<ureq::Agent, String> {
+    agent_with(5)
+}
+
+/// `redirects`: how many of them are followed.
+pub fn agent_with(redirects: u32) -> Result<ureq::Agent, String> {
     let tls = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
     Ok(ureq::AgentBuilder::new()
         .tls_connector(Arc::new(tls))
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(30))
-        .redirects(4)
+        .redirects(redirects)
         .user_agent("nuclear-thunder-live")
         .build())
 }
@@ -97,7 +102,26 @@ pub enum Outcome {
     NeedsNewerApp,
 }
 
-/// `current`: the pack in use. `root`: writable folder that holds `pack/`.
+/// Puts downloaded data in place. Only at the start: a running app must never see
+/// its files change, or its map and its battle no longer belong together.
+pub fn activate(root: &Path) {
+    let (ready, live, old) = (root.join("pack.ready"), root.join("pack"), root.join("pack.old"));
+    if read_manifest(&ready).is_none() {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    if live.exists() && std::fs::rename(&live, &old).is_err() {
+        return;
+    }
+    if std::fs::rename(&ready, &live).is_err() {
+        let _ = std::fs::rename(&old, &live);
+        return;
+    }
+    let _ = std::fs::remove_dir_all(&old);
+}
+
+/// `current`: the pack in use. `root`: writable folder the new one waits in
+/// until the next start (see [`activate`]).
 pub fn update(current: &Path, root: &Path) -> Result<Outcome, String> {
     let agent = agent()?;
     let manifest_bytes = download(&agent, &format!("{FEED}manifest.json"), 1024 * 1024)?;
@@ -107,10 +131,8 @@ pub fn update(current: &Path, root: &Path) -> Result<Outcome, String> {
         return Ok(Outcome::NeedsNewerApp);
     }
     let have = read_manifest(current);
-    if have
-        .as_ref()
-        .is_some_and(|m| m.generated >= manifest.generated)
-    {
+    let waiting = read_manifest(&root.join("pack.ready"));
+    if have.iter().chain(&waiting).any(|m| m.generated >= manifest.generated) {
         return Ok(Outcome::UpToDate);
     }
     if manifest.files.values().map(|f| f.bytes).sum::<u64>() > MAX_TOTAL
@@ -165,13 +187,9 @@ pub fn update(current: &Path, root: &Path) -> Result<Outcome, String> {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(error);
     }
-    let (live, old) = (root.join("pack"), root.join("pack.old"));
-    let _ = std::fs::remove_dir_all(&old);
-    if live.exists() {
-        std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(&staging, &live).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_dir_all(&old);
+    let ready = root.join("pack.ready");
+    let _ = std::fs::remove_dir_all(&ready);
+    std::fs::rename(&staging, &ready).map_err(|e| e.to_string())?;
     Ok(Outcome::Downloaded {
         game_version: manifest.game_version,
     })
@@ -180,6 +198,28 @@ pub fn update(current: &Path, root: &Path) -> Result<Outcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_data_only_takes_its_place_at_the_start() {
+        let root = std::env::temp_dir().join(format!("ntl-activate-{}", std::process::id()));
+        let put = |folder: &str, generated: &str| {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join("manifest.json"), format!(r#"{{"schema":1,"generated":"{generated}","files":{{}}}}"#)).unwrap();
+        };
+        let current = || read_manifest(&root.join("pack")).map(|m| m.generated);
+        put("pack", "2026-12-01");
+        activate(&root);
+        assert_eq!(current().as_deref(), Some("2026-12-01"), "nothing is waiting");
+        put("pack.ready", "2026-12-30");
+        assert_eq!(current().as_deref(), Some("2026-12-01"), "the running app keeps its files");
+        activate(&root);
+        assert_eq!(current().as_deref(), Some("2026-12-30"));
+        assert!(!root.join("pack.ready").exists() && !root.join("pack.old").exists());
+        std::fs::create_dir_all(root.join("pack.ready")).unwrap(); // half a download
+        activate(&root);
+        assert_eq!(current().as_deref(), Some("2026-12-30"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn rejects_paths_that_leave_the_pack() {

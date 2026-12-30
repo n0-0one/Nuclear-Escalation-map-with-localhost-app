@@ -1164,14 +1164,19 @@ impl Engine {
         } else {
             "menu"
         };
-        let level = identity.level.map(|li| &self.pack.levels[li]);
+        // Everything below names sites by their number on one map and layout. So the
+        // battle reported is always the one those numbers belong to, even while the
+        // identification is being reconsidered.
+        let (level_index, variant_index, team, era) = match &self.world {
+            Some(w) => (Some(w.level), Some(w.variant), Some(w.my_team), Some(w.era)),
+            None => (identity.level, identity.variant, identity.team, identity.era),
+        };
+        let level = level_index.map(|li| &self.pack.levels[li]);
         let battle = BattleView {
             level: level.map(|l| l.id.clone()),
-            variant: identity
-                .variant
-                .and_then(|vi| level.map(|l| l.variants[vi].id.clone())),
-            team: identity.team,
-            era: identity.era.map(|ei| eras[ei].id.clone()),
+            variant: variant_index.and_then(|vi| level.map(|l| l.variants[vi].id.clone())),
+            team,
+            era: era.map(|ei| eras[ei].id.clone()),
             level_conf: identity.level_conf,
             side_conf: identity.side_conf,
             era_conf: identity.era_conf,
@@ -1226,7 +1231,7 @@ impl Engine {
         let mut snapshot = Snapshot {
             seq: self.seq,
             link,
-            unknown_map: in_battle && identity.level.is_none(),
+            unknown_map: in_battle && level_index.is_none(),
             bounds: self
                 .map_info
                 .as_ref()

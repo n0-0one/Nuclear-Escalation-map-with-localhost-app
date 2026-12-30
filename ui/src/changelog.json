@@ -1,9 +1,42 @@
 [
  {
+  "version": "3.0.1",
+  "date": "2026-12-31",
+  "title": "A window that repairs itself, and updates within a minute",
+  "manual": "2.9.0",
+  "sections": [
+   {
+    "title": "White or black window",
+    "items": [
+     "The map could turn black and lose its symbols when the graphics driver restarted or the game took over the graphics card. The app now notices within seconds and draws everything again.",
+     "The whole window could stay white or black when the part of Windows that draws it crashed. The app now brings it back by itself: in the same place, without taking the focus from your game, and without losing the battle.",
+     "A window that has stopped responding is restarted as well.",
+     "Changing to another map could break the side panel until the app was restarted."
+    ]
+   },
+   {
+    "title": "Updates",
+    "items": [
+     "The app asks for a new version every minute instead of every 15, so it knows about a release about a minute after it is out.",
+     "A message offers Update now or Later. During a battle only the small blue button shows.",
+     "You can see how much is downloaded, and a broken download is tried again. If a security program stops the update, the app tells you and opens the download page.",
+     "New map data takes its place when the app starts, never in the middle of a battle."
+    ]
+   },
+   {
+    "title": "Speed",
+    "items": [
+     "With Terrain cover switched on, the app kept the processor busy even when nothing changed.",
+     "Uses about a third less memory than 2.9.0 in our test."
+    ]
+   }
+  ]
+ },
+ {
   "version": "3.0.0",
   "date": "2026-12-30",
   "title": "Target guide, pictures from the game, and much faster",
-  "manual": true,
+  "manual": "2.9.0",
   "sections": [
    {
     "title": "New",

@@ -72,7 +72,7 @@ function ensureWorker(): Worker {
     }
     ctx.putImageData(image, 0, 0);
     coverStats.value = { exposed: message.exposed, hidden: message.hidden, altitude: pendingAltitude };
-    coverVersion.value++;
+    coverVersion.value = coverVersion.peek() + 1;
   };
   return worker;
 }
@@ -135,13 +135,18 @@ export function requestCover(level: Level, sites: CoverSite[], altitude: number,
   compute({ type: "compute", id: ++requestId, emitters, altitude, aboveGround });
 }
 
+/** The picture was lost with the graphics: the next request has to paint it again. */
+export function forgetCover() {
+  lastKey = "";
+}
+
 export function clearCover() {
   lastKey = "";
   validFrom = requestId + 1;
   waiting = null;
   if (canvas) {
     canvas.getContext("2d")!.clearRect(0, 0, canvas.width, canvas.height);
-    coverVersion.value++;
+    coverVersion.value = coverVersion.peek() + 1;
   }
   coverStats.value = null;
 }

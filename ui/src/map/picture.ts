@@ -5,7 +5,7 @@
 import { packUrl } from "../transport";
 import type { Level } from "../types";
 
-export interface Picture { id: string; src: string; copies: HTMLCanvasElement[] }
+export interface Picture { id: string; src: string; /** The file itself, to make the copies again. */ file: Blob; copies: HTMLCanvasElement[] }
 
 export const pictureSource = (l: Level) => l.image_url ?? l.image ?? "";
 
@@ -22,18 +22,22 @@ function toCanvas(bitmap: ImageBitmap): HTMLCanvasElement {
   return canvas;
 }
 
-/** Loads the picture and smaller copies of it for zoomed-out views. Decoding happens off the main thread. */
-export async function loadPicture(l: Level): Promise<Picture | null> {
+/**
+ * Loads the picture and smaller copies of it for zoomed-out views. Decoding
+ * happens off the main thread. `before`: the same picture, when its copies were
+ * lost with the graphics.
+ */
+export async function loadPicture(l: Level, before?: Picture | null): Promise<Picture | null> {
   const src = pictureSource(l);
   if (!src) return null;
-  const file = await (await fetch(l.image_url ?? packUrl(`levels/${src}`))).blob();
+  const file = before?.src === src ? before.file : await (await fetch(l.image_url ?? packUrl(`levels/${src}`))).blob();
   const full = await createImageBitmap(file);
   const size = full.width;
   const copies = [toCanvas(full)];
   for (let half = size >> 1; copies.length < 3 && half >= 512; half >>= 1) {
     copies.push(toCanvas(await createImageBitmap(file, { resizeWidth: half, resizeHeight: half, resizeQuality: "high" })));
   }
-  return { id: l.id, src, copies };
+  return { id: l.id, src, file, copies };
 }
 
 /** One small copy of the picture, for the mini map. */

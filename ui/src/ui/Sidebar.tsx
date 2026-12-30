@@ -13,7 +13,7 @@ const TABS = [["strike", "Strike"], ["defence", "Air defence"], ["convoys", "Con
 
 function go(site: number, v: Variant) {
   selected.value = site;
-  focusOn(v.sites[site].p, 0.02);
+  if (v.sites[site]) focusOn(v.sites[site].p, 0.02);
 }
 
 const Empty = ({ children }: { children: any }) => <p class="empty">{children}</p>;
@@ -58,6 +58,7 @@ function Strike({ s, v }: { s: Snapshot; v: Variant }) {
 
 function CueRow({ cue, index, v }: { cue: Cue; index: number; v: Variant }) {
   const site = v.sites[cue.site];
+  if (!site) return null;
   const groups = unitGroups(site, cue.site);
   const launcher = groups.find((g) => g.total > g.destroyed && (g.spec?.eng ?? g.spec?.gun ?? 0) > 0) ?? groups[0];
   return (
@@ -517,6 +518,7 @@ function ClusterHoverCard({ members, at, v }: { members: number[]; at: { x: numb
       <ul class="cluster-list">
         {members.map((si) => {
           const site = v.sites[si], state = states.get(si);
+          if (!site) return null;
           const enemy = (state?.owner ?? site.team) === enemyTeam.value;
           const out = live && !!(state?.destroyed || state?.disarmed);
           return (

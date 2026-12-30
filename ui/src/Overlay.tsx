@@ -6,6 +6,8 @@
 // nothing turns with the player and nothing out of range is pinned to the rim.
 
 import { useEffect, useRef } from "preact/hooks";
+import { effect } from "@preact/signals";
+import { graphicsLost } from "./health";
 import { crowds, isLive, level, siteName, snapshot, variant } from "./store";
 import { loadSmallPicture, pictureSource } from "./map/picture";
 import { COLOR, drawChevron, label, rgba } from "./map/symbols";
@@ -141,9 +143,11 @@ export function Overlay() {
       label(ctx, "N", cx, cy - radius + 4, rgba(COLOR.ink, 0.8), 11);
       label(ctx, `${RANGE_M / 1000} km`, cx, cy + radius - 17, rgba(COLOR.ink, 0.6), 10.5);
     };
-    const stopPicture = level.subscribe((l) => {
-      const src = l ? pictureSource(l) : "";
-      if (src === wanted) return;
+    let losses = 0;
+    const stopPicture = effect(() => {
+      const l = level.value, src = l ? pictureSource(l) : "";
+      if (src === wanted && graphicsLost.value === losses) return;
+      losses = graphicsLost.value;
       wanted = src;
       picture = null;
       if (!l || !src) return;

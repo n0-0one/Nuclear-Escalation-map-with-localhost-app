@@ -1,7 +1,12 @@
 //! Updates of the app itself.
 //!
-//! Asks GitHub for this project's latest release and checks every download
-//! against the SHA-256 listed in the release's SHA256SUMS.txt.
+//! How every open copy learns of a new version: the address
+//! `.../releases/latest/download/SHA256SUMS.txt` always leads to the newest
+//! release, and GitHub answers with a redirect that names its version. The
+//! question is tiny and does not count against GitHub's limit for programs, so
+//! [`watch`] asks once a minute: publishing a release is the signal.
+//!
+//! Every download is checked against the SHA-256 in that SHA256SUMS.txt.
 //!
 //! * An installed copy runs the new installer in the background and closes so
 //!   it can work: `/S` shows no window at all, `/UPDATE` keeps the shortcuts
@@ -14,7 +19,9 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tauri::Emitter;
 
 const OWNER: &str = "n0-0one";
 const REPO: &str = "Nuclear-Escalation-map-with-localhost-app";
@@ -29,7 +36,21 @@ pub struct Check {
     pub latest: String,
     pub newer: bool,
     pub portable: bool,
-    pub page: String,
+    /// The user already let the app install this version, but it is still the old one.
+    pub stuck: bool,
+}
+
+/// How often [`watch`] asks for a new version.
+const EVERY: Duration = Duration::from_secs(60);
+/// How often it looks for new map data.
+const EVERY_DATA: Duration = Duration::from_secs(20 * 60);
+
+/// This copy's version. The build pretends to be an older one to try out updating.
+fn current_version() -> String {
+    std::env::var("NTL_PRETEND_VERSION")
+        .ok()
+        .filter(|v| version(v).is_some())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
 fn version(text: &str) -> Option<(u32, u32, u32)> {
@@ -55,103 +76,142 @@ pub fn is_portable() -> bool {
     !dir.join("uninstall.exe").exists()
 }
 
-fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let response = agent
-        .get(url)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(404, _) => "No release has been published yet.".to_string(),
-            ureq::Error::Status(403 | 429, _) => {
-                "GitHub is limiting requests right now. Try again in a few minutes.".to_string()
+fn trouble(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(404, _) => "This release is not complete yet. Try again in a few minutes.".into(),
+        ureq::Error::Status(403 | 429, _) => "GitHub is limiting requests right now. Try again in a few minutes.".into(),
+        ureq::Error::Status(code, _) => format!("GitHub answered with error {code}."),
+        ureq::Error::Transport(_) => "Could not reach GitHub. Check your internet connection.".into(),
+    }
+}
+
+/// Downloads a file; `progress` hears about every percent of it.
+fn get(agent: &ureq::Agent, url: &str, limit: u64, progress: &dyn Fn(u8)) -> Result<Vec<u8>, String> {
+    let response = agent.get(url).call().map_err(trouble)?;
+    let size = response.header("Content-Length").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n > 0);
+    let mut reader = response.into_reader().take(limit + 1);
+    let (mut body, mut part, mut told) = (Vec::new(), vec![0u8; 256 * 1024], 0);
+    loop {
+        let n = reader.read(&mut part).map_err(|e| format!("The download was interrupted ({e})."))?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&part[..n]);
+        if let Some(size) = size {
+            let percent = (body.len() as u64 * 100 / size).min(100) as u8;
+            if percent > told {
+                told = percent;
+                progress(percent);
             }
-            ureq::Error::Status(code, _) => format!("GitHub answered with error {code}."),
-            ureq::Error::Transport(_) => {
-                "Could not reach GitHub. Check your internet connection.".to_string()
-            }
-        })?;
-    let mut body = Vec::new();
-    response
-        .into_reader()
-        .take(limit + 1)
-        .read_to_end(&mut body)
-        .map_err(|e| e.to_string())?;
+        }
+    }
     if body.len() as u64 > limit {
-        return Err("A downloaded file was larger than expected.".into());
+        return Err("The download was larger than allowed.".into());
+    }
+    if size.is_some_and(|size| size != body.len() as u64) {
+        return Err("The download was cut off.".into());
     }
     Ok(body)
 }
 
-/// Only this project's own release files are accepted:
-/// `https://github.com/<owner>/<repository>/releases/download/<tag>/<name>`.
-/// The repository part may differ from [`REPO`], because after a rename GitHub
-/// redirects the question and answers with the new name. The owner may not.
-fn is_own_release_file(url: &str, name: &str) -> bool {
-    let Some(rest) = url.strip_prefix(&format!("https://github.com/{OWNER}/")) else {
-        return false;
-    };
-    let parts: Vec<&str> = rest.split('/').collect();
-    matches!(parts[..], [repository, "releases", "download", tag, file]
-        if file == name && !tag.is_empty() && !repository.is_empty() && repository != "..")
+/// A shaky connection gets two more chances.
+fn patiently<T>(mut work: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    for pause in [2, 6] {
+        if let Ok(done) = work() {
+            return Ok(done);
+        }
+        std::thread::sleep(Duration::from_secs(pause));
+    }
+    work()
 }
 
+/// One published version and where its files are.
+#[derive(Debug, PartialEq)]
 struct Release {
     tag: String,
-    page: String,
-    installer: Option<String>,
-    portable: Option<String>,
-    sums: Option<String>,
+    /// `https://github.com/<owner>/<repository>/releases/download/<tag>/`
+    files: String,
 }
 
-fn latest(agent: &ureq::Agent) -> Result<Release, String> {
-    let body = get(
-        agent,
-        &format!("https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"),
-        2 * 1024 * 1024,
-    )?;
-    let value: serde_json::Value = serde_json::from_slice(&body)
-        .map_err(|_| "GitHub's answer could not be read.".to_string())?;
-    let tag = value
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .ok_or("The latest release has no version.")?
-        .to_string();
-    let page = value
-        .get("html_url")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let asset = |name: &str| {
-        value.get("assets")?.as_array()?.iter().find_map(|asset| {
-            let url = asset.get("browser_download_url")?.as_str()?;
-            (asset.get("name")?.as_str()? == name && is_own_release_file(url, name))
-                .then(|| url.to_string())
-        })
+/// Reads the version out of the address of one of this project's release files:
+/// `https://github.com/<owner>/<repository>/releases/download/<tag>/<name>`.
+/// The repository may be called differently by now, but the owner may not.
+fn release_in(url: &str, name: &str) -> Option<Release> {
+    let rest = url.strip_prefix(&format!("https://github.com/{OWNER}/"))?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [repository, "releases", "download", tag, file] = parts[..] else {
+        return None;
     };
-    Ok(Release {
-        installer: asset(INSTALLER),
-        portable: asset(PORTABLE),
-        sums: asset(SUMS),
-        tag,
-        page,
+    (file == name && !repository.is_empty() && repository != ".." && version(tag).is_some()).then(|| Release {
+        tag: tag.to_string(),
+        files: format!("https://github.com/{OWNER}/{repository}/releases/download/{tag}/"),
     })
 }
 
-pub fn check() -> Result<Check, String> {
-    let agent = crate::update::agent()?;
-    let release = latest(&agent)?;
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let newer = match (version(&release.tag), version(&current)) {
-        (Some(latest), Some(mine)) => latest > mine,
-        _ => false,
-    };
+/// Asks which version is the newest one.
+fn newest() -> Result<Release, String> {
+    // the answer is in the redirect itself, so it must not be followed
+    let agent = crate::update::agent_with(0)?;
+    let mut url = format!("https://github.com/{OWNER}/{REPO}/releases/latest/download/{SUMS}");
+    for _ in 0..4 {
+        let response = agent.get(&url).call().map_err(trouble)?;
+        let next = response.header("Location").unwrap_or_default().to_string();
+        if let Some(release) = release_in(&next, SUMS) {
+            return Ok(release);
+        }
+        // renamed since: GitHub first says where the project is now
+        if !next.starts_with(&format!("https://github.com/{OWNER}/")) {
+            break;
+        }
+        url = next;
+    }
+    Err("GitHub's answer could not be read.".into())
+}
+
+pub fn check(data_root: &Path) -> Result<Check, String> {
+    let release = newest()?;
+    let current = current_version();
+    let newer = version(&release.tag) > version(&current);
+    let latest = release.tag.trim_start_matches('v').to_string();
     Ok(Check {
-        latest: release.tag.trim_start_matches('v').to_string(),
+        stuck: newer && std::fs::read_to_string(attempt_file(data_root)).is_ok_and(|tried| tried.trim() == latest),
+        latest,
         current,
         newer,
         portable: is_portable(),
-        page: release.page,
     })
+}
+
+/// Remembers which version the user let the app install.
+fn attempt_file(data_root: &Path) -> PathBuf {
+    data_root.join("update-attempt.txt")
+}
+
+/// Tells the interface about new versions and new map data for as long as the app runs.
+pub fn watch(app: tauri::AppHandle, pack_dir: PathBuf, data_root: PathBuf) {
+    std::thread::spawn(move || {
+        let (mut pause, mut data_at) = (EVERY, None::<std::time::Instant>);
+        std::thread::sleep(Duration::from_secs(3)); // the window first
+        loop {
+            match check(&data_root) {
+                Ok(found) => {
+                    pause = EVERY;
+                    if found.newer {
+                        let _ = app.emit("app-update", &found);
+                    }
+                }
+                // no connection, or GitHub asks for a break
+                Err(_) => pause = (pause * 2).min(Duration::from_secs(600)),
+            }
+            if data_at.map_or(true, |at| at.elapsed() > EVERY_DATA) {
+                data_at = Some(std::time::Instant::now());
+                if let Ok(crate::update::Outcome::Downloaded { game_version }) = crate::update::update(&pack_dir, &data_root) {
+                    let _ = app.emit("data-updated", game_version);
+                }
+            }
+            std::thread::sleep(pause);
+        }
+    });
 }
 
 /// Where the updater puts the installers it downloads.
@@ -172,8 +232,13 @@ pub fn open_path(target: &str) -> Result<(), String> {
         .map_err(|e| format!("Could not open it ({e})."))
 }
 
+/// The page of the newest version, for when the app cannot install it itself.
+pub fn open_release_page() -> Result<(), String> {
+    open_path(&format!("https://github.com/{OWNER}/{REPO}/releases/latest"))
+}
+
 /// Downloads one release file and checks it against SHA256SUMS.txt.
-fn verified(agent: &ureq::Agent, sums: &str, name: &str, url: &str) -> Result<Vec<u8>, String> {
+fn verified(agent: &ureq::Agent, sums: &str, name: &str, url: &str, progress: &dyn Fn(u8)) -> Result<Vec<u8>, String> {
     let expected = sums
         .lines()
         .find_map(|line| {
@@ -184,7 +249,7 @@ fn verified(agent: &ureq::Agent, sums: &str, name: &str, url: &str) -> Result<Ve
                 .then(|| hash.to_ascii_lowercase())
         })
         .ok_or("The release does not list a checksum for this download.")?;
-    let bytes = get(agent, url, MAX_INSTALLER)?;
+    let bytes = get(agent, url, MAX_INSTALLER, progress)?;
     let actual: String = Sha256::digest(&bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -196,8 +261,12 @@ fn verified(agent: &ureq::Agent, sums: &str, name: &str, url: &str) -> Result<Ve
 }
 
 /// Removes what the last update left behind.
-pub fn cleanup_previous() {
+pub fn cleanup_previous(data_root: &Path) {
     let _ = std::fs::remove_dir_all(download_dir());
+    let tried = std::fs::read_to_string(attempt_file(data_root)).unwrap_or_default();
+    if version(&tried).is_some_and(|tried| Some(tried) <= version(&current_version())) {
+        let _ = std::fs::remove_file(attempt_file(data_root)); // it worked
+    }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -284,51 +353,35 @@ fn update_portable(zip_bytes: Vec<u8>) -> Result<PathBuf, String> {
     Ok(new_exe)
 }
 
-/// Updates this copy. Returns a message for the user and whether the app
-/// should now close.
-pub fn install() -> Result<(String, bool), String> {
+/// Updates this copy. Returns a message for the user. When it returns `Ok`, the
+/// app has to close.
+pub fn install(data_root: &Path, progress: &dyn Fn(u8)) -> Result<String, String> {
     let agent = crate::update::agent()?;
-    let release = latest(&agent)?;
-    let Some(sums_url) = release.sums.clone() else {
-        return Err("This release is not complete yet. Try again in a few minutes.".into());
-    };
-    let sums = String::from_utf8_lossy(&get(&agent, &sums_url, 64 * 1024)?).to_string();
+    let release = patiently(newest)?;
+    let sums = patiently(|| get(&agent, &format!("{}{SUMS}", release.files), 64 * 1024, &|_| {}))?;
+    let sums = String::from_utf8_lossy(&sums).to_string();
+    let file = |name: &str| patiently(|| verified(&agent, &sums, name, &format!("{}{name}", release.files), progress));
+    let version = release.tag.trim_start_matches('v');
     if is_portable() {
-        let Some(url) = release.portable else {
-            if release.page.starts_with("https://github.com/") {
-                open_path(&release.page)?;
-            }
-            return Ok((
-                "This release has no portable ZIP; its page is open in your browser.".into(),
-                false,
-            ));
-        };
-        let bytes = verified(&agent, &sums, PORTABLE, &url)?;
+        let bytes = file(PORTABLE)?;
         let new_exe = update_portable(bytes)?;
+        let _ = std::fs::write(attempt_file(data_root), version);
         std::process::Command::new(&new_exe).spawn().map_err(|e| {
             format!("Updated, but the new version could not be started ({e}). Start it yourself.")
         })?;
-        return Ok(("Updated. The new version is starting.".into(), true));
+        return Ok("Updated. The new version is starting.".into());
     }
-    let Some(installer_url) = release.installer else {
-        return Err("This release has no installer yet. Try again in a few minutes.".into());
-    };
-    let bytes = verified(&agent, &sums, INSTALLER, &installer_url)?;
+    let bytes = file(INSTALLER)?;
     let dir = download_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path: PathBuf = dir.join(format!(
-        "Nuclear-Thunder-Live-Setup-{}.exe",
-        release.tag.trim_start_matches('v')
-    ));
-    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    let path: PathBuf = dir.join(format!("Nuclear-Thunder-Live-Setup-{version}.exe"));
+    std::fs::write(&path, &bytes).map_err(|e| format!("The installer could not be saved ({e})."))?;
     std::process::Command::new(&path)
         .args(["/S", "/UPDATE", "/R"])
         .spawn()
-        .map_err(|e| format!("The installer could not be started ({e})."))?;
-    Ok((
-        "Restarting with the new version.".into(),
-        true,
-    ))
+        .map_err(|e| format!("The installer could not be started ({e}). A security program may have blocked it."))?;
+    let _ = std::fs::write(attempt_file(data_root), version);
+    Ok("Restarting with the new version.".into())
 }
 
 #[cfg(test)]
@@ -345,24 +398,64 @@ mod tests {
 
     #[test]
     fn downloads_come_from_this_owner_even_after_a_rename() {
-        let ok = |repository: &str| {
-            is_own_release_file(
-                &format!("https://github.com/n0-0one/{repository}/releases/download/v3.0.0/{INSTALLER}"),
-                INSTALLER,
-            )
-        };
-        assert!(ok(REPO));
-        assert!(ok("Nuclear-Escalation-map-with-localhost-app-V2"));
+        let of = |repository: &str| release_in(&format!("https://github.com/n0-0one/{repository}/releases/download/v3.0.1/{SUMS}"), SUMS);
+        let found = of(REPO).unwrap();
+        assert_eq!(found.tag, "v3.0.1");
+        assert_eq!(found.files, format!("https://github.com/{OWNER}/{REPO}/releases/download/v3.0.1/"));
+        assert!(of("Nuclear-Escalation-map-with-localhost-app-V2").unwrap().files.contains("-V2/"));
         for url in [
-            "https://github.com/someone/Nuclear-Escalation-map-with-localhost-app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
-            "https://github.com/n0-0one-x/app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
-            "https://github.com.example.org/n0-0one/app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
-            "http://github.com/n0-0one/app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
-            "https://github.com/n0-0one/app/releases/download/v3.0.0/Other.exe",
-            "https://github.com/n0-0one/app/releases/download/v3.0.0/x/Nuclear-Thunder-Live-Setup.exe",
-            "https://github.com/n0-0one/../someone/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
+            "https://github.com/someone/Nuclear-Escalation-map-with-localhost-app/releases/download/v3.0.1/SHA256SUMS.txt",
+            "https://github.com/n0-0one-x/app/releases/download/v3.0.1/SHA256SUMS.txt",
+            "https://github.com.example.org/n0-0one/app/releases/download/v3.0.1/SHA256SUMS.txt",
+            "http://github.com/n0-0one/app/releases/download/v3.0.1/SHA256SUMS.txt",
+            "https://github.com/n0-0one/app/releases/download/v3.0.1/Other.txt",
+            "https://github.com/n0-0one/app/releases/download/v3.0.1/x/SHA256SUMS.txt",
+            "https://github.com/n0-0one/../someone/releases/download/v3.0.1/SHA256SUMS.txt",
+            "https://github.com/n0-0one/app/releases/download/latest/SHA256SUMS.txt",
+            "https://github.com/n0-0one/app/releases/latest/download/SHA256SUMS.txt",
+            "",
         ] {
-            assert!(!is_own_release_file(url, INSTALLER), "{url}");
+            assert_eq!(release_in(url, SUMS), None, "{url}");
         }
+    }
+
+    /// Asks GitHub for real: `cargo test -p ntl-desktop -- --ignored`.
+    #[test]
+    #[ignore = "needs the internet"]
+    fn finds_the_newest_release_and_its_files() {
+        let release = newest().unwrap();
+        println!("newest: {release:?}");
+        assert!(version(&release.tag) >= Some((3, 0, 0)));
+        let agent = crate::update::agent().unwrap();
+        let sums = String::from_utf8(get(&agent, &format!("{}{SUMS}", release.files), 64 * 1024, &|_| {}).unwrap()).unwrap();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let bytes = verified(&agent, &sums, INSTALLER, &format!("{}{INSTALLER}", release.files), &|p| seen.borrow_mut().push(p)).unwrap();
+        println!("{} bytes, {} steps of progress", bytes.len(), seen.borrow().len());
+        assert!(bytes.len() > 5_000_000 && seen.borrow().last() == Some(&100));
+    }
+
+    #[test]
+    fn a_shaky_connection_gets_more_chances() {
+        let mut tries = 0;
+        let start = std::time::Instant::now();
+        let result = patiently(|| {
+            tries += 1;
+            if tries < 2 { Err("cut off".into()) } else { Ok(tries) }
+        });
+        assert_eq!(result, Ok(2));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn knows_when_an_update_did_not_go_through() {
+        let root = std::env::temp_dir().join(format!("ntl-attempt-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(attempt_file(&root), "99.0.0").unwrap();
+        cleanup_previous(&root);
+        assert!(attempt_file(&root).exists(), "still the old version: remember it");
+        std::fs::write(attempt_file(&root), env!("CARGO_PKG_VERSION")).unwrap();
+        cleanup_previous(&root);
+        assert!(!attempt_file(&root).exists(), "it worked");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

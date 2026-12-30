@@ -1,6 +1,6 @@
 // App state. Signals keep rendering cheap: only what changed re-renders.
 
-import { computed, effect, signal } from "@preact/signals";
+import { computed, effect, signal, untracked } from "@preact/signals";
 import { command, isDesktop, packJson, shell, subscribe } from "./transport";
 import type { Core, Level, Manifest, Settings, ShipView, Site, Snapshot, Status, Proof, Variant } from "./types";
 
@@ -189,14 +189,26 @@ export const view = computed(() => {
   return { level: fallbackLevel, variant: p.variant, era: fallbackEra, team: p.team, live: false };
 });
 
-export const variant = computed<Variant | null>(() => {
-  const l = level.value;
-  if (!l) return null;
-  return l.variants.find((v) => v.id === view.value.variant) ?? l.variants[0] ?? null;
-});
 /** The two parts of `view` that decide what is loaded; unlike `view` they do not change with every snapshot. */
 export const viewLevel = computed(() => view.value.level);
 export const viewVariant = computed(() => view.value.variant);
+/**
+ * The map and layout to show, or null while it is being loaded. A battle names
+ * sites by their number, so its numbers must never be looked up on the map
+ * that was shown before.
+ */
+export const variant = computed<Variant | null>(() => {
+  const l = level.value;
+  if (!l || l.id !== viewLevel.value) return null;
+  return l.variants.find((v) => v.id === viewVariant.value) ?? l.variants[0] ?? null;
+});
+/** What the pointer rests on and what was clicked belong to one map and layout. */
+effect(() => {
+  variant.value;
+  untracked(() => {
+    selected.value = hovered.value = hoveredUnit.value = hoveredConvoy.value = hoveredBuilding.value = hoveredCluster.value = hoverAt.value = null;
+  });
+});
 export const eraIndex = computed(() => Math.max(0, core.value?.eras.findIndex((e) => e.id === view.value.era) ?? 0));
 
 export interface SiteState {
@@ -282,7 +294,8 @@ export const siteStates = computed<Map<number, SiteState>>(() => {
 
 export const enemyTeam = computed(() => 3 - view.value.team);
 
-export function siteName(site: Site): string {
+export function siteName(site: Site | undefined): string {
+  if (!site) return "Site";
   const kind: Record<string, string> = {
     airfield: "Airfield", strongpoint: "Strongpoint", assembly_area: "Vehicle depot", fuel_factory: "Fuel depot",
     ammo_factory: "Ammo depot", long_sam: "Long-range SAM", short_sam: "SAM site", sam_cover: "SAM escort",

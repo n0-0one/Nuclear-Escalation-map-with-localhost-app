@@ -53,9 +53,11 @@ With both, place your aiming points roughly, then go through them while the app 
 
 ## Updates
 
-The app looks for a new version when it starts and every 15 minutes. When there is one, a blue **Update** button appears at the top right. One click downloads it, compares it with the checksum published with the release, installs it and starts the app again. Your settings are kept, and the changelog opens once.
+The app asks GitHub for a new version once a minute, so it knows about one about a minute after it is out. A message then offers **Update now** or **Later**; during a battle only a small blue button appears at the top right. One click downloads the new version, compares it with the checksum published with the release, installs it and starts the app again. Your settings are kept, and the changelog opens once. If a security program stops the update, the app tells you and opens the download page for you.
 
-Map data is separate: it is rebuilt every day from the public datamine when the game's files changed, and the app fetches it by itself.
+Version 2.9.0 and older cannot find updates any more, because this project has moved to a new address. Download the newest version once by hand and run it.
+
+Map data is separate: it is rebuilt every day from the public datamine when the game's files changed. The app fetches it by itself and uses it from its next start.
 
 ## Folders
 
@@ -82,4 +84,5 @@ Open *Settings → Copy diagnostics* during the battle and paste the text into a
 | **Stays on "Game not running"** | Open <http://127.0.0.1:8111> in a browser while the game runs. If nothing appears there either, a firewall or another program is blocking the game's page. |
 | **Friends are red and enemies blue** | Turn on *Settings → Swapped team colours*. |
 | **Wrong side or bracket** | Click the battle at the top left and choose them. |
+| **The window turned white or black** | The app brings it back by itself within a few seconds, and the battle goes on in the meantime. If it keeps happening, *Copy diagnostics* also lists what failed. |
 | **The window stays empty** | The app needs Microsoft Edge WebView2, which Windows 10 and 11 normally have. The installer fetches it; the portable version does not. |

@@ -49,15 +49,12 @@ jobs:
       - name: Test the map's geometry
         run: node --test "test/*.test.ts"
         working-directory: ui
+      - name: Release notes from the changelog
+        run: node tools/release-notes.mjs "${{ inputs.release || github.ref_name }}"
 
-  windows:
-    name: Windows app
+  build:
+    name: Windows build
     runs-on: windows-latest
-    needs: [engine, interface]
-    permissions:
-      contents: write # publish a release
-      id-token: write # sign the statement about how the downloads were built
-      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -84,62 +81,6 @@ jobs:
       - name: Build the installer
         working-directory: desktop
         run: npx --yes @tauri-apps/cli@2 build
-      - name: Test the app's own parts (updates, uninstalling)
-        run: cargo test --release -p ntl-desktop --features custom-protocol
-      - name: Start-up check
-        shell: pwsh
-        run: |
-          $env:NTL_DEMO = "archipelago"
-          $app = Start-Process -FilePath "target/release/nuclear-thunder-live.exe" -PassThru
-          Start-Sleep -Seconds 20
-          if ($app.HasExited) { throw "The app exited during start-up (code $($app.ExitCode))." }
-          Stop-Process -Id $app.Id -Force
-          Write-Host "The app started and kept running."
-      - name: Update check (the in-app update runs the installer like this)
-        shell: pwsh
-        timeout-minutes: 10
-        run: |
-          $setup = (Get-ChildItem target/release/bundle/nsis/*.exe | Select-Object -First 1).FullName
-          # Wait for the installer process itself only: "Start-Process -Wait" would also wait
-          # for the app the installer restarts, and that never ends.
-          function Run-Setup([string[]]$switches) {
-            $p = Start-Process -FilePath $setup -ArgumentList $switches -PassThru
-            if (-not $p.WaitForExit(300000)) { $p | Stop-Process -Force; throw "The installer ($switches) did not finish within 5 minutes." }
-            Write-Host "Installer ($switches) finished with code $($p.ExitCode)."
-          }
-          Run-Setup @("/S")
-          $dir = Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live"
-          $exe = (Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
-          if (-not $exe) { throw "The first install put no program into $dir." }
-          Write-Host "Installed: $exe"
-          $link = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Nuclear Thunder Live.lnk"
-          if (-not (Test-Path $exe)) { throw "The first install did not put the app at $exe." }
-          if (-not (Test-Path $link)) { throw "The first install did not create the Start menu shortcut." }
-          $env:NTL_DEMO = "archipelago"
-          $running = Start-Process -FilePath $exe -PassThru
-          Start-Sleep -Seconds 8
-          # What the app does on "Update": no window at all, keep shortcuts and pins, restart the app.
-          Run-Setup @("/S", "/UPDATE", "/R")
-          if (-not (Test-Path $exe)) { throw "The update removed the app." }
-          if (-not (Test-Path $link)) { throw "The update removed the Start menu shortcut (that unpins the app)." }
-          Start-Sleep -Seconds 8
-          $again = Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue
-          if (-not $again) { throw "The app did not restart by itself after the update." }
-          if ($again.Id -contains $running.Id) { throw "The old app was still running after the update." }
-          Write-Host "The app was restarted after the update."
-          $again | Stop-Process -Force -ErrorAction SilentlyContinue
-      - name: Use the installed app, then uninstall it from its settings
-        shell: pwsh
-        timeout-minutes: 10
-        run: |
-          npm install --no-save --no-package-lock --prefix tools playwright-core@1.55 | Out-Null
-          reg.exe add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v "*" /t REG_SZ /d "--remote-debugging-port=9333" /f
-          Push-Location tools
-          $exe = (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live") -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
-          node try-windows-app.mjs $exe ../out/screenshots --uninstall
-          if ($LASTEXITCODE -ne 0) { throw "The installed app did not pass." }
-          Pop-Location
-          ./tools/find-traces.ps1
       - name: Collect the downloads
         shell: bash
         run: |
@@ -150,28 +91,6 @@ jobs:
           cp NOTICE.md README.md out/portable/Nuclear-Thunder-Live/
           (cd out/portable && 7z a -tzip ../Nuclear-Thunder-Live-Portable.zip Nuclear-Thunder-Live > /dev/null)
           (cd out && sha256sum Nuclear-Thunder-Live-Setup.exe Nuclear-Thunder-Live-Portable.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
-      - name: The same with the portable copy, unpacked next to someone's own files
-        shell: pwsh
-        timeout-minutes: 10
-        run: |
-          $place = Join-Path $env:USERPROFILE "Downloads\my things"
-          New-Item -ItemType Directory -Force $place | Out-Null
-          Expand-Archive out/Nuclear-Thunder-Live-Portable.zip $place
-          Set-Content (Join-Path $place "holiday.txt") "mine"
-          $folder = Join-Path $place "Nuclear-Thunder-Live"
-          Push-Location tools
-          node try-windows-app.mjs (Join-Path $folder "Nuclear-Thunder-Live.exe") ../out/screenshots --uninstall
-          if ($LASTEXITCODE -ne 0) { throw "The portable app did not pass." }
-          Pop-Location
-          ./tools/find-traces.ps1
-          if (-not (Test-Path (Join-Path $place "holiday.txt"))) { throw "Uninstalling deleted a file that is not the app's." }
-          Write-Host "The other file in that folder is still there."
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-screenshots
-          path: out/screenshots
-          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: nuclear-thunder-live-windows
@@ -180,18 +99,82 @@ jobs:
             out/Nuclear-Thunder-Live-Portable.zip
             out/SHA256SUMS.txt
           if-no-files-found: error
+      - name: Test the app's own parts (updates, windows, uninstalling)
+        run: cargo test --release -p ntl-desktop --features custom-protocol -- --include-ignored
+
+  # Every part uses the finished downloads on a fresh Windows, the way a person would.
+  try:
+    name: Windows, ${{ matrix.part }}
+    runs-on: windows-latest
+    needs: build
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [installed copy, portable copy, recovery, update]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuclear-thunder-live-windows
+          path: out
+      - name: Let the script see into the app's window
+        shell: pwsh
+        run: |
+          npm install --no-save --no-package-lock --prefix tools playwright-core@1.55 | Out-Null
+          reg.exe add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v "*" /t REG_SZ /d "--remote-debugging-port=9333" /f
+      - name: Install, update over the running app, use it, uninstall it from its settings
+        if: matrix.part == 'installed copy'
+        shell: pwsh
+        run: ./tools/try-windows.ps1 installed
+      - name: Unpack next to someone's own files, use it, uninstall it from its settings
+        if: matrix.part == 'portable copy'
+        shell: pwsh
+        run: ./tools/try-windows.ps1 portable
+      - name: Crash and freeze everything behind the window
+        if: matrix.part == 'recovery'
+        shell: pwsh
+        run: ./tools/try-windows.ps1 recovery
+      - name: Update from inside the app, installed and portable
+        if: matrix.part == 'update'
+        shell: pwsh
+        run: ./tools/try-windows.ps1 update
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots ${{ matrix.part }}
+          path: out/screenshots
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
+    runs-on: ubuntu-latest
+    needs: [engine, interface, build, try]
+    permissions:
+      contents: write # publish a release
+      id-token: write # sign the statement about how the downloads were built
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuclear-thunder-live-windows
+          path: out
+      - name: The files are the ones that were tested
+        run: cd out && sha256sum --check SHA256SUMS.txt
       - name: Release notes from the changelog
-        shell: bash
         run: node tools/release-notes.mjs "${{ inputs.release || github.ref_name }}" > out/NOTES.md && cat out/NOTES.md
       - name: Sign a statement that these downloads were built here from this source
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             out/Nuclear-Thunder-Live-Setup.exe
             out/Nuclear-Thunder-Live-Portable.zip
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release || github.ref_name }}

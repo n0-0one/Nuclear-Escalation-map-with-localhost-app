@@ -3,6 +3,7 @@
 // of them cheaply.
 
 import { signal } from "@preact/signals";
+import { graphicsLost } from "../health";
 import { packJson } from "../transport";
 
 export type IconStyle = "simple" | "wt" | "nato" | "ussr";
@@ -48,7 +49,7 @@ export function loadIcons() {
   packJson<Icons>("icons.json")
     .then((value) => {
       icons = value;
-      iconVersion.value++;
+      iconVersion.value = iconVersion.peek() + 1;
     })
     .catch(() => {});
 }
@@ -84,6 +85,11 @@ export function iconUri(style: IconStyle, type: string, enemy: boolean, dead = f
 /** Loaded artwork; a symbol of any size is then painted from it on the spot. */
 const artwork = new Map<string, HTMLImageElement | "loading" | "failed">();
 const bitmaps = new Map<string, HTMLCanvasElement>();
+graphicsLost.subscribe((times) => {
+  if (!times) return;
+  bitmaps.clear(); // they are empty now
+  iconVersion.value = iconVersion.peek() + 1;
+});
 
 /**
  * A ready-to-draw bitmap of a symbol about `size` pixels across, or null
@@ -102,7 +108,7 @@ export function iconBitmap(style: Exclude<IconStyle, "simple">, type: string, en
     const fresh = new Image();
     fresh.onload = () => {
       artwork.set(what, fresh);
-      iconVersion.value++;
+      iconVersion.value = iconVersion.peek() + 1;
     };
     fresh.onerror = () => artwork.set(what, "failed");
     fresh.src = uri;

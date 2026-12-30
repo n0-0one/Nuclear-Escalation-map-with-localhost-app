@@ -22,7 +22,7 @@ A scheduled job (`.github/workflows/data.yml`) runs every day:
 4. runs the engine's battle tests against the new pack;
 5. if anything changed, publishes it to the `data-feed` branch.
 
-The app checks that branch shortly after it starts (and on demand in Settings). A download is verified file by file against the manifest's checksums and test-loaded before it replaces the working data, so a broken or interrupted update can never leave the app without a map. The pack is data only; nothing in it is run as code.
+The app checks that branch when it starts and every 20 minutes (and on demand in Settings). A download is verified file by file against the manifest's checksums and test-loaded, and takes the place of the working data at the next start, so a broken or interrupted update can never leave the app without a map and nothing changes in the middle of a battle. The pack is data only; nothing in it is run as code.
 
 ## Sources
 

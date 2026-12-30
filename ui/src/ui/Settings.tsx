@@ -1,3 +1,4 @@
+import { recentProblems } from "../health";
 import { APP_VERSION, changelogOpen } from "./Changelog";
 import { signal } from "@preact/signals";
 import { command, isDesktop, shell } from "../transport";
@@ -5,7 +6,7 @@ import { applySettings, core, manifest, prefs, setPref, settings, snapshot, view
 import { settingsOpen } from "./Bar";
 import { Icon, Slider, Stepper } from "./shared";
 import { askUninstall } from "./Uninstall";
-import { appUpdate, checkForUpdate, updateMessage } from "./updates";
+import { appUpdate, checkForUpdate, installUpdate, updateMessage, updating } from "./updates";
 
 const message = signal("");
 const diagText = signal<string | null>(null);
@@ -76,7 +77,7 @@ function Toggle(props: { label: string; hint?: string; on: boolean; onClick: () 
 }
 
 /** A plain-text summary of what the game reported, to paste into a bug report. */
-function buildDiagnostics(): string {
+function buildDiagnostics(problems: string[]): string {
   const s = snapshot.value, c = core.value, m = manifest.value;
   if (!s) return "No data yet.";
   const report = {
@@ -91,12 +92,14 @@ function buildDiagnostics(): string {
     counts: { contacts: s.contacts.length, units_with_state: s.units.length, convoys: s.convoys.length, alerts: s.alerts.length, cues: s.cues.length },
     game_reported: s.diag,
     settings: s.settings,
+    recent_problems: problems,
   };
   return JSON.stringify(report, null, 1);
 }
 
 async function copyDiagnostics() {
-  const text = buildDiagnostics();
+  const known = isDesktop ? await shell<string[]>("recent_problems").catch(() => null) : null;
+  const text = buildDiagnostics(known ?? recentProblems());
   diagText.value = text;
   try {
     await navigator.clipboard.writeText(text);
@@ -194,17 +197,18 @@ export function SettingsDialog() {
                     ? `Version ${appUpdate.value.latest} is available.`
                     : appUpdate.value
                       ? "You have the latest version."
-                      : isDesktop ? "Checks for new versions by itself every few minutes." : "Running in a browser."}
+                      : isDesktop ? "Looks for a new version every minute." : "Running in a browser."}
                 </small>
               </span>
               <span class="row-buttons">
                 <button onClick={() => (close(), (changelogOpen.value = true))}>Changelog</button>
                 {isDesktop && !appUpdate.value?.newer && <button onClick={() => checkForUpdate(true)}>Check now</button>}
+                {appUpdate.value?.newer && <button class="primary" disabled={!!updating.value} onClick={() => (close(), installUpdate())}>Update now</button>}
               </span>
             </div>
           </div>
           {updateMessage.value && <p class="hint strong">{updateMessage.value}</p>}
-          {appUpdate.value?.newer && <p class="hint">Use the blue Update button at the top right: the app restarts with the new version by itself. Your settings are kept.</p>}
+          {appUpdate.value?.newer && <p class="hint">The app downloads the new version, checks it and restarts with it by itself. Your settings are kept.</p>}
 
           {isDesktop && appInfo.value?.data_folder && (
             <>

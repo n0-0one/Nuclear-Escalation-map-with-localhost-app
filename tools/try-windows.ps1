@@ -1,0 +1,83 @@
+# Tries the finished downloads in ./out on a fresh Windows (see .github/workflows/ci.yml).
+#
+#   ./tools/try-windows.ps1 installed | portable | recovery | update
+param([Parameter(Mandatory)][ValidateSet("installed", "portable", "recovery", "update")][string]$What)
+$ErrorActionPreference = "Stop"
+$setup = (Resolve-Path out/Nuclear-Thunder-Live-Setup.exe).Path
+$zip = (Resolve-Path out/Nuclear-Thunder-Live-Portable.zip).Path
+$installed = Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live"
+
+# Waits for the installer itself only: "Start-Process -Wait" would also wait for
+# the app the installer restarts, and that never ends.
+function Run-Setup([string[]]$Switches) {
+  $p = Start-Process -FilePath $setup -ArgumentList $Switches -PassThru
+  if (-not $p.WaitForExit(300000)) { $p | Stop-Process -Force; throw "The installer ($Switches) did not finish within 5 minutes." }
+  Write-Host "Installer ($Switches) finished with code $($p.ExitCode)."
+}
+function Installed-Program {
+  $exe = (Get-ChildItem $installed -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
+  if (-not $exe) { throw "There is no program in $installed." }
+  $exe
+}
+function Try-App([string]$Exe, [string[]]$Todo) {
+  Push-Location tools
+  try {
+    node try-windows-app.mjs $Exe "../out/screenshots" @Todo
+    if ($LASTEXITCODE -ne 0) { throw "The app did not pass ($Todo)." }
+  } finally { Pop-Location }
+}
+function Unpack([string]$Place) {
+  New-Item -ItemType Directory -Force $Place | Out-Null
+  Expand-Archive $zip $Place
+  Join-Path $Place "Nuclear-Thunder-Live\Nuclear-Thunder-Live.exe"
+}
+
+switch ($What) {
+  "installed" {
+    Run-Setup @("/S")
+    $exe = Installed-Program
+    $link = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Nuclear Thunder Live.lnk"
+    if (-not (Test-Path $link)) { throw "The first install did not create the Start menu shortcut." }
+    $env:NTL_DEMO = "archipelago"
+    $running = Start-Process -FilePath $exe -PassThru
+    Start-Sleep -Seconds 8
+    # What the app does on "Update": no window at all, keep shortcuts and pins, restart the app.
+    Run-Setup @("/S", "/UPDATE", "/R")
+    if (-not (Test-Path $exe)) { throw "The update removed the app." }
+    if (-not (Test-Path $link)) { throw "The update removed the Start menu shortcut (that unpins the app)." }
+    Start-Sleep -Seconds 8
+    $again = Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue
+    if (-not $again) { throw "The app did not restart by itself after the update." }
+    if ($again.Id -contains $running.Id) { throw "The old app was still running after the update." }
+    Write-Host "The app was restarted after the update."
+    $again | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 3
+    Try-App $exe @("--use", "--uninstall")
+    ./tools/find-traces.ps1
+  }
+  "portable" {
+    $place = Join-Path $env:USERPROFILE "Downloads\my things"
+    $exe = Unpack $place
+    Set-Content (Join-Path $place "holiday.txt") "mine"
+    Try-App $exe @("--use", "--uninstall")
+    ./tools/find-traces.ps1
+    if (-not (Test-Path (Join-Path $place "holiday.txt"))) { throw "Uninstalling deleted a file that is not the app's." }
+    Write-Host "The other file in that folder is still there."
+  }
+  "recovery" {
+    $exe = Unpack (Join-Path $env:RUNNER_TEMP "recovery")
+    Try-App $exe @("--recover")
+    # the version people have now, still closing while this one starts on the same data
+    $old = Join-Path $env:RUNNER_TEMP "old"
+    Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/Nuclear-Thunder-Live-Portable.zip" -OutFile "$old.zip"
+    Expand-Archive "$old.zip" $old
+    $before = Join-Path (Split-Path $exe) "before.exe"
+    Copy-Item (Join-Path $old "Nuclear-Thunder-Live\Nuclear-Thunder-Live.exe") $before
+    Try-App $exe @("--takeover", $before)
+  }
+  "update" {
+    Try-App (Unpack (Join-Path $env:RUNNER_TEMP "update")) @("--update")
+    Run-Setup @("/S")
+    Try-App (Installed-Program) @("--update")
+  }
+}

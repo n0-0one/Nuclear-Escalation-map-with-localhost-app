@@ -6,7 +6,8 @@ import { applySettings, core, FILTERS, isLive, pickFilter, prefs, setPref, setti
 import { coverStats, terrainReady } from "../map/cover";
 import { crowds, focusOn, guide, siteName, steps, variant } from "../store";
 import { km } from "./format";
-import { appUpdate, installUpdate } from "./updates";
+import { UpdateChip } from "./Update";
+import { quietCheck } from "./updates";
 import { br, clock } from "./format";
 import { Icon, Range, TEAM_NAME } from "./shared";
 
@@ -233,22 +234,6 @@ function ThreatChip() {
   );
 }
 
-function UpdateChip() {
-  const update = appUpdate.value;
-  if (!update?.newer) return null;
-  return (
-    <button
-      class={`update material ${update.error ? "failed" : ""}`}
-      onClick={installUpdate}
-      disabled={update.busy}
-      title={update.error ?? `Version ${update.latest} is ready. One click downloads it, installs it and restarts the app; your settings are kept.`}
-    >
-      {update.busy ? <span class="spin" /> : Icon.download}
-      {update.busy ? update.progress ?? "Downloading…" : update.error ? "Update failed · Try again" : `Update to ${update.latest}`}
-    </button>
-  );
-}
-
 export { ThreatChip };
 export function Bar() {
   const s = snapshot.value;
@@ -268,7 +253,7 @@ export function Bar() {
           {openPopover.value === "layers" && <LayersPopover />}
         </div>
         <button class={`tool material ${prefs.value.rail ? "open" : ""}`} title="Side panel" onClick={() => setPref({ rail: !prefs.value.rail })}>{Icon.sidebar}</button>
-        <button class="tool material" title="Settings" onClick={() => (settingsOpen.value = true)}>{Icon.gear}</button>
+        <button class="tool material" title="Settings" onClick={() => ((settingsOpen.value = true), quietCheck())}>{Icon.gear}</button>
       </div>
     </div>
   );

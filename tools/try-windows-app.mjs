@@ -1,23 +1,30 @@
 // Uses the finished Windows app the way a person would and checks that it
-// answers: sliders, sizes, mini map window and, with --uninstall, the
-// "Delete everything" button. Runs in the build (see .github/workflows/ci.yml);
-// needs the npm package playwright-core. The window has to be told to listen on
-// port 9333, on a build machine by this registry value (Windows ignores the
-// environment variable for programs run as administrator):
+// answers. Runs in the build (see .github/workflows/ci.yml); needs the npm
+// package playwright-core. The window has to be told to listen on port 9333, on
+// a build machine by this registry value (Windows ignores the environment
+// variable for programs run as administrator):
 //
 //   reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments
 //       /v * /t REG_SZ /d --remote-debugging-port=9333
 //
-//   node tools/try-windows-app.mjs <program.exe> <folder for screenshots> [--uninstall]
+//   node tools/try-windows-app.mjs <program.exe> <folder for screenshots> [what to do]
+//
+//   --use         sliders, sizes and the mini map window
+//   --uninstall   the "Delete everything" button
+//   --recover     ends or freezes the processes that draw the window, one after the other
+//   --update      installs the newest published version from inside the app
+//   --takeover <old.exe>  starts while the old version, on the same data, is still closing
 
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const { chromium } = createRequire(join(process.cwd(), "package.json"))("playwright-core");
 const [exe, out, ...flags] = process.argv.slice(2);
 const PORT = 9333;
+const HERE = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const check = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -32,24 +39,49 @@ async function until(what, seconds, test) {
     await sleep(250);
   }
 }
+const powershell = (command) => execFileSync("pwsh", ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim();
+const version = () => powershell(`(Get-Item -LiteralPath '${resolve(exe).replaceAll("'", "''")}').VersionInfo.ProductVersion`);
+/** Processes of this very program, wherever they were started from. */
+const running = () => JSON.parse(powershell(`ConvertTo-Json -Compress @(Get-Process | Where-Object { $_.Path -eq '${resolve(exe).replaceAll("'", "''")}' } | ForEach-Object { $_.Id })`));
 
 mkdirSync(out, { recursive: true });
-const app = spawn(exe, [], {
-  env: { ...process.env, NTL_DEMO: "northern_islands" },
-  stdio: "ignore",
-});
-let exited = null;
-app.on("exit", (code) => (exited = code ?? "signal"));
+let app = null, exited = null;
+function start(program, more = {}) {
+  exited = null;
+  const started = spawn(program, [], { env: { ...process.env, NTL_DEMO: "northern_islands", ...more }, stdio: "ignore" });
+  started.on("exit", (code) => app === started && (exited = code ?? "signal"));
+  return started;
+}
 
-try {
-  const browser = await until("the app's window", 60, () => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`));
-  const pages = () => browser.contexts().flatMap((c) => c.pages());
-  const main = await until("the main window", 30, () => pages().find((p) => !p.url().includes("overlay")));
+let browser = null;
+/** The main window's page, once it shows the demo battle (or, without one, just the map). */
+async function mainPage(seconds = 60, battle = true) {
+  return until(`the app's window${battle ? " with its battle" : ""}`, seconds, async () => {
+    if (!browser?.isConnected()) browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 5000 });
+    for (const page of browser.contexts().flatMap((c) => c.pages())) {
+      if (page.url().includes("overlay")) continue;
+      const alive = battle ? page.getByText("Demo", { exact: true }).first().isVisible() : page.locator(".capsule").first().isVisible();
+      if (await Promise.race([alive, sleep(2000).then(() => false)])) return page;
+    }
+    // a page that came back may only be seen on a new connection
+    await browser.close().catch(() => {});
+    browser = null;
+    return null;
+  });
+}
+let pictures = 0;
+/** What is really on the screen. */
+function look(name) {
+  const file = resolve(out, `${String(++pictures).padStart(2, "0")}-${name}.png`);
+  const seen = JSON.parse(powershell(`& '${join(HERE, "look-at-window.ps1")}' -Id ${app.pid} -Out '${file}'`));
+  console.log(`    on the screen: ${JSON.stringify(seen)}`);
+  return seen;
+}
+
+async function use(main) {
   const errors = [];
   main.on("pageerror", (e) => errors.push(String(e)));
-  await main.locator(".map-ground, canvas").first().waitFor();
-  await main.getByText("Demo", { exact: true }).first().waitFor({ timeout: 30000 });
-  await sleep(6000);
+  const pages = () => browser.contexts().flatMap((c) => c.pages());
   // a fresh copy shows no changelog, an updated one does
   await main.keyboard.press("Escape");
   if (await main.locator(".scrim").count()) await main.locator(".scrim").first().click({ position: { x: 4, y: 4 } });
@@ -88,30 +120,132 @@ try {
   check(true, "the app goes on after the mini map opened");
   await main.getByRole("button", { name: "Hide", exact: true }).click();
   check(errors.length === 0, `no errors in the window ${errors.join("; ")}`);
+}
 
-  if (flags.includes("--uninstall")) {
-    await main.getByRole("button", { name: "Uninstall…" }).click();
-    await main.locator(".removal li").first().waitFor({ timeout: 20000 });
-    await sleep(600);
-    await main.screenshot({ path: join(out, `uninstall-${basename(exe, ".exe")}.png`) });
-    console.log((await main.locator(".removal li").allInnerTexts()).map((t) => `    ${t.replace(/\s+/g, " ")}`).join("\n"));
-    await main.getByRole("button", { name: "Delete everything" }).click().catch(() => {});
-    await until("the app to close", 30, () => exited !== null);
-    check(true, "the app closed by itself");
-  } else {
-    app.kill();
+async function uninstall(main) {
+  if (!(await main.locator(".dialog").count())) await main.getByTitle("Settings").click();
+  await main.getByRole("button", { name: "Uninstall…" }).click();
+  await main.locator(".removal li").first().waitFor({ timeout: 20000 });
+  await sleep(600);
+  await main.screenshot({ path: join(out, `uninstall-${basename(exe, ".exe")}.png`) });
+  console.log((await main.locator(".removal li").allInnerTexts()).map((t) => `    ${t.replace(/\s+/g, " ")}`).join("\n"));
+  await main.getByRole("button", { name: "Delete everything" }).click().catch(() => {});
+  await until("the app to close", 30, () => exited !== null);
+  check(true, "the app closed by itself");
+}
+
+/** Everything that makes a window go black, white or stiff. The app has to bring it back alone. */
+async function recover(main) {
+  await main.getByTitle("Settings").click();
+  await main.getByRole("button", { name: "Show", exact: true }).click(); // the mini map has to survive as well
+  await main.keyboard.press("Escape");
+  await sleep(4000);
+  const whole = look("before");
+  check(whole.colours > 200 && whole.windows.length === 2, "the map and the mini map are on the screen");
+  const problems = async () => (await mainPage()).evaluate(() => window.__TAURI_INTERNALS__.invoke("recent_problems"));
+
+  async function after(what, name, harm, seconds = 40) {
+    console.log(`--- ${what}`);
+    const start = Date.now();
+    await harm();
+    await sleep(3000);
+    const page = await mainPage(seconds);
+    const clock = () => page.locator(".cap-clock").innerText();
+    const first = await clock();
+    await until("the battle to go on", 15, async () => (await clock()) !== first);
+    const took = ((Date.now() - start) / 1000).toFixed(0);
+    await sleep(3500);
+    const seen = look(name);
+    check(exited === null, "the app itself kept running");
+    check(seen.colours > whole.colours * 0.6, `the map is back on the screen ${took} s after: ${what} (${seen.colours} of ${whole.colours} colours)`);
+    check(seen.mains === 1 && seen.windows.length === 2, "one window and one mini map, no more and no less");
+    check(seen.place === whole.place, `in the same place (${seen.place})`);
+    return page;
   }
+
+  await after("the graphics process ends", "graphics", async () => {
+    const session = await browser.newBrowserCDPSession();
+    session.send("Browser.crashGpuProcess").catch(() => {});
+  });
+  await after("the page crashes", "page", async () => {
+    const page = await mainPage();
+    const session = await page.context().newCDPSession(page);
+    session.send("Page.crash").catch(() => {});
+  });
+  await after("the whole browser behind the window ends", "browser", async () => {
+    powershell(`Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.ParentProcessId -eq ${app.pid} -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
+  });
+  await after("the page freezes", "frozen", async () => {
+    powershell(`(New-Object -ComObject WScript.Shell).AppActivate(${app.pid})`);
+    const page = await mainPage();
+    page.evaluate(() => { for (;;); }).catch(() => {});
+  }, 260);
+  console.log((await problems()).map((line) => `    ${line}`).join("\n"));
+}
+
+/** The button in the app: download, check, install, restart. */
+async function update(main) {
+  const [old, before] = [app.pid, version()];
+  await main.getByText(/^Version .* is out$/).waitFor({ timeout: 30000 });
+  await main.screenshot({ path: join(out, "update-offered.png") });
+  const latest = (await main.locator(".update").innerText()).match(/[\d.]+/)[0];
+  console.log(`    this build is ${before}, the newest published version is ${latest}`);
+  await main.getByRole("button", { name: "Update now" }).click();
+  await sleep(700);
+  await main.screenshot({ path: join(out, "update-running.png") }).catch(() => {});
+  await until("the app to close for the update", 180, () => exited !== null);
+  check(true, "the app downloaded the new version and made way for it");
+  const [now] = await until("the new version to start by itself", 120, () => {
+    const ids = running().filter((id) => id !== old);
+    return ids.length ? ids : null;
+  });
+  check(version() === latest, `version ${latest} is in place and running (process ${now})`);
+  browser = null;
+  const page = await mainPage(60, false); // the installer starts it without our demo switch
+  await sleep(2000);
+  await page.screenshot({ path: join(out, "update-done.png") });
+  check(true, "its window is open");
+  powershell(`Stop-Process -Id ${now} -Force`);
+}
+
+try {
+  const old = flags.includes("--takeover") && flags[flags.indexOf("--takeover") + 1];
+  if (old) {
+    check(existsSync(old), `the version before is there: ${old}`);
+    app = start(old);
+    await mainPage();
+    // the way the portable copy updates itself: the new one starts, the old one closes a moment later
+    const [before, closing] = [app, sleep(1200)];
+    app = start(exe);
+    await closing;
+    before.kill();
+    browser = null;
+    await sleep(1500);
+  } else {
+    app = start(exe, flags.includes("--update") ? { NTL_PRETEND_VERSION: "1.0.0" } : {});
+  }
+  const main = await mainPage(90);
+  await sleep(flags.includes("--update") ? 500 : 5000);
+  if (old) check(look("takeover").colours > 200, "the new version opened its window while the old one was closing");
+  if (flags.includes("--use")) await use(main);
+  if (flags.includes("--recover")) await recover(main);
+  if (flags.includes("--update")) await update(main);
+  if (flags.includes("--uninstall")) await uninstall(main);
+  else app.kill();
   process.exit(0);
 } catch (error) {
   console.error(error);
   console.error(`The app ${exited === null ? "is running" : `closed with code ${exited}`}.`);
   try {
+    look("failed");
     const list = "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'nuclear|webview2' } | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.CommandLine }";
-    console.error(execFileSync("powershell", ["-NoProfile", "-Command", list], { encoding: "utf8" }).split("\n").map((l) => l.slice(0, 900)).join("\n"));
+    console.error(powershell(list).split("\n").map((l) => l.slice(0, 400)).join("\n"));
+    const data = [join(process.env.APPDATA ?? "", "io.github.n0-0one.nuclear-thunder-live"), join(dirname(resolve(exe)), "user-data")].map((d) => join(d, "problems.log")).filter(existsSync);
+    for (const file of data) console.error(file, "\n", powershell(`Get-Content -LiteralPath '${file}' -Tail 30`));
     console.error(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).text());
   } catch (more) {
     console.error(String(more));
   }
-  app.kill();
+  app?.kill();
   process.exit(1);
 }

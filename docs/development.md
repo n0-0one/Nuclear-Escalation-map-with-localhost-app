@@ -27,7 +27,7 @@ cargo test --release -p ntl-desktop --features custom-protocol
 cd ui && node --test "test/*.test.ts"
 ```
 
-The first checks updating and uninstalling, the second the map's geometry. On every push the build also installs the finished app on a clean Windows, uses it like a person would (`tools/try-windows-app.mjs`), uninstalls it from its own settings and looks for anything left behind (`tools/find-traces.ps1`). The pictures it takes are attached to the run as `windows-screenshots`.
+The first checks updating, window recovery and uninstalling, the second the map's geometry. On every push the build also tries the finished downloads on a clean Windows (`tools/try-windows.ps1`): it uses the app like a person would, uninstalls it from its own settings and looks for anything left behind (`tools/find-traces.ps1`), ends and freezes the processes that draw the window one after the other and waits for the map to come back on the screen, and installs the newest published version from inside the app. For that last part `NTL_PRETEND_VERSION=1.0.0` makes a copy believe that it is an old one. The pictures it takes are attached to the run as `windows-screenshots`.
 
 ## Run in a browser (no game needed)
 

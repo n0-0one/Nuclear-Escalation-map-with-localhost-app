@@ -9,19 +9,22 @@
 mod appupdate;
 mod uninstall;
 mod update;
+mod window;
 
 use ntl_engine::host::Host;
 use ntl_engine::Pack;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use tauri::http::{Response, StatusCode};
-use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager};
+use window::Windows;
 
 struct App {
     host: Host,
-    /// Where the mini map window keeps its browser data (portable copies only).
-    webview_dir: Option<PathBuf>,
+    windows: Windows,
+    portable: bool,
     pack_dir: PathBuf,
     /// Writable folder for downloaded data, settings and recordings.
     data_root: PathBuf,
@@ -83,7 +86,7 @@ fn app_info(state: tauri::State<'_, App>) -> Value {
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "pack_source": state.pack_source,
-        "portable": state.webview_dir.is_some(),
+        "portable": state.portable,
         "program_folder": program,
         "data_folder": state.data_root.display().to_string(),
     })
@@ -151,7 +154,7 @@ fn uninstall_everything(
     app: tauri::AppHandle,
     state: tauri::State<'_, App>,
 ) -> Result<(), String> {
-    if window.label() != "main" {
+    if !state.windows.is_main(window.label()) {
         return Err("Only the main window can uninstall the app.".into());
     }
     let places = places(&app, &state)?;
@@ -169,7 +172,7 @@ fn open_folder(
     state: tauri::State<'_, App>,
     which: String,
 ) -> Result<(), String> {
-    if window.label() != "main" {
+    if !state.windows.is_main(window.label()) {
         return Err("Only the main window opens folders.".into());
     }
     let folder = match which.as_str() {
@@ -207,18 +210,19 @@ async fn update_data(state: tauri::State<'_, App>) -> Result<String, String> {
 
 /// Starts the app again, for example to use freshly downloaded map data.
 #[tauri::command(async)]
-fn restart_app(window: tauri::WebviewWindow, app: tauri::AppHandle) {
-    if window.label() == "main" {
+fn restart_app(window: tauri::WebviewWindow, app: tauri::AppHandle, state: tauri::State<'_, App>) {
+    if state.windows.is_main(window.label()) {
         app.restart();
     }
 }
 
 #[tauri::command]
-async fn app_update_check(window: tauri::WebviewWindow) -> Result<appupdate::Check, String> {
-    if window.label() != "main" {
+async fn app_update_check(window: tauri::WebviewWindow, state: tauri::State<'_, App>) -> Result<appupdate::Check, String> {
+    if !state.windows.is_main(window.label()) {
         return Err("Only the main window checks for updates.".into());
     }
-    tauri::async_runtime::spawn_blocking(appupdate::check)
+    let data_root = state.data_root.clone();
+    tauri::async_runtime::spawn_blocking(move || appupdate::check(&data_root))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -227,21 +231,54 @@ async fn app_update_check(window: tauri::WebviewWindow) -> Result<appupdate::Che
 async fn app_update_install(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
+    state: tauri::State<'_, App>,
 ) -> Result<String, String> {
-    if window.label() != "main" {
+    if !state.windows.is_main(window.label()) {
         return Err("Only the main window installs updates.".into());
     }
-    let (message, close) = tauri::async_runtime::spawn_blocking(appupdate::install)
-        .await
-        .map_err(|e| e.to_string())??;
-    if close {
-        // Give the window a moment to show the message, then make way for the installer.
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(1200));
-            app.exit(0);
-        });
+    let (data_root, teller) = (state.data_root.clone(), app.clone());
+    let message = tauri::async_runtime::spawn_blocking(move || {
+        appupdate::install(&data_root, &|percent| {
+            let _ = teller.emit("app-update-progress", percent);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Err(problem) = &message {
+        state.windows.note(&format!("Update: {problem}"));
+        return message;
     }
-    Ok(message)
+    // Give the window a moment to show the message, then make way for the installer.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        app.exit(0);
+    });
+    message
+}
+
+/// Opens the page of the newest version, for when the app cannot install it itself.
+#[tauri::command(async)]
+fn open_release_page(window: tauri::WebviewWindow, state: tauri::State<'_, App>) -> Result<(), String> {
+    if !state.windows.is_main(window.label()) {
+        return Err("Only the main window opens pages.".into());
+    }
+    appupdate::open_release_page()
+}
+
+/// The page's sign of life (see `window.rs`).
+#[tauri::command(async)]
+fn alive(window: tauri::WebviewWindow, state: tauri::State<'_, App>) {
+    state.windows.sign_of_life(window.label());
+}
+
+#[tauri::command(async)]
+fn report_problem(state: tauri::State<'_, App>, what: String) {
+    state.windows.note(&what);
+}
+
+#[tauri::command(async)]
+fn recent_problems(state: tauri::State<'_, App>) -> Vec<String> {
+    state.windows.recent_problems()
 }
 
 /// Shows, hides or (un)locks the mini map window. Only the main window may ask.
@@ -249,12 +286,18 @@ async fn app_update_install(
 fn overlay(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
+    state: tauri::State<'_, App>,
     action: String,
 ) -> Result<(), String> {
-    if window.label() != "main" {
+    if !state.windows.is_main(window.label()) {
         return Err("Only the main window controls the mini map.".into());
     }
-    let existing = app.get_webview_window("overlay");
+    match action.as_str() {
+        "locked" => state.windows.mini_map_locked.store(true, Relaxed),
+        "show" | "unlocked" => state.windows.mini_map_locked.store(false, Relaxed),
+        _ => {}
+    }
+    let existing = app.get_webview_window(window::MINI_MAP);
     match (action.as_str(), existing) {
         ("show", Some(overlay)) => {
             overlay
@@ -262,32 +305,7 @@ fn overlay(
                 .map_err(|e| e.to_string())?;
             overlay.show().map_err(|e| e.to_string())
         }
-        ("show", None) => {
-            let mut builder = WebviewWindowBuilder::new(
-                &app,
-                "overlay",
-                WebviewUrl::App("index.html?overlay=1".into()),
-            );
-            if let Some(dir) = app
-                .try_state::<App>()
-                .and_then(|state| state.webview_dir.clone())
-            {
-                builder = builder.data_directory(dir);
-            }
-            builder
-                .title("Nuclear Thunder Live - mini map")
-                .inner_size(300.0, 340.0)
-                .min_inner_size(200.0, 230.0)
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .focused(false)
-                .build()
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        }
+        ("show", None) => window::open_mini_map(&app).map(|_| ()).map_err(|e| e.to_string()),
         ("hide", Some(overlay)) => overlay.hide().map_err(|e| e.to_string()),
         ("locked", Some(overlay)) => overlay
             .set_ignore_cursor_events(true)
@@ -362,11 +380,12 @@ fn main() {
             .into_iter()
             .find(|dir| dir.join("core.json").exists())
             .ok_or("The app's map data is missing. Please reinstall.")?;
-            appupdate::cleanup_previous();
             let appdata = app.path().app_data_dir()?;
             let portable = portable_root();
             let data_root = portable.clone().unwrap_or_else(|| appdata.clone());
             let _ = std::fs::create_dir_all(&data_root);
+            appupdate::cleanup_previous(&data_root);
+            update::activate(&data_root);
             // Moving from the installed version: bring the settings along once.
             if portable.is_some() && !data_root.join("settings.json").exists() {
                 let _ = std::fs::copy(
@@ -392,7 +411,8 @@ fn main() {
             }
             app.manage(App {
                 host,
-                webview_dir: webview_dir.clone(),
+                windows: Windows::new(webview_dir, &data_root),
+                portable: portable.is_some(),
                 pack_dir: pack_dir.clone(),
                 data_root: data_root.clone(),
                 pack_source,
@@ -400,35 +420,21 @@ fn main() {
 
             // The main window is created here (not in tauri.conf.json) so a
             // portable copy can keep its browser data in its own folder too.
-            let mut main =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("Nuclear Thunder Live")
-                    .inner_size(1500.0, 920.0)
-                    .min_inner_size(980.0, 600.0);
-            if let Some(dir) = webview_dir {
-                main = main.data_directory(dir);
-            }
-            main.build()?;
-
-            // Look for newer map data shortly after start, without holding anything up.
-            let notifier = handle.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(6));
-                if let Ok(update::Outcome::Downloaded { game_version }) =
-                    update::update(&pack_dir, &data_root)
-                {
-                    let _ = notifier.emit("data-updated", game_version);
-                }
-            });
+            window::open_main(&handle)?;
+            window::watch(handle.clone());
+            appupdate::watch(handle, pack_dir, data_root);
             Ok(())
         })
         .on_window_event(|window, event| {
             // Closing the main window ends the app, mini map included.
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Some(state) = window.app_handle().try_state::<App>() {
+            let Some(state) = window.app_handle().try_state::<App>() else { return };
+            match event {
+                tauri::WindowEvent::Destroyed if state.windows.is_main(window.label()) => {
                     state.host.stop();
+                    window.app_handle().exit(0);
                 }
-                window.app_handle().exit(0);
+                tauri::WindowEvent::Focused(true) => state.windows.focused(window),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -442,6 +448,10 @@ fn main() {
             uninstall_everything,
             app_update_check,
             app_update_install,
+            open_release_page,
+            alive,
+            report_problem,
+            recent_problems,
             open_folder
         ])
         .run(tauri::generate_context!())

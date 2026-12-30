@@ -11,7 +11,8 @@ import { convoysShown, core, crowds, enemyTeam, eraIndex, focusOn, focusRequest,
 import { buildingIcon, iconBitmap, iconVersion, loadIcons, SITE_ICON } from "./icons";
 import type { Level, RoadLines, Site, V2 } from "../types";
 import { spread, type Item } from "./spread";
-import { clearCover, coverCanvas, coverVersion, loadTerrain, requestCover, terrainReady } from "./cover";
+import { clearCover, coverCanvas, coverVersion, forgetCover, loadTerrain, requestCover, terrainReady } from "./cover";
+import { graphicsLost, reportProblem } from "../health";
 import { COLOR, FONT, drawChevron, drawRunwayMark, drawSite, drawSiteMarks, isMinor, label, rgba, sideColor } from "./symbols";
 import { gammaOf, loadPicture, pictureSource, placePicture, toneOf, type Picture } from "./picture";
 import { outline, type Arc, type Circle } from "./reach";
@@ -78,6 +79,8 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
     let picture: Picture | null = null;
     let roads: Roads | null = null;
     let fitted = "", loadingPicture = "", loadingRoads = "";
+    /** How often the graphics had been lost when the picture and the cover were last made. */
+    let losses = 0, coverLosses = 0;
     let baseDirty = true, liveDirty = true, frame = 0, lastFrame = 0;
     /** A wheel zoom that is still gliding to its target, around the pointer. */
     let zooming: { ppm: number; px: number; py: number } | null = null;
@@ -937,13 +940,17 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
       frame = 0;
       const more = glide(time);
       lastFrame = time;
-      if (baseDirty) {
-        baseDirty = false;
-        paintBase();
-      }
-      if (liveDirty) {
-        liveDirty = false;
-        paintLive();
+      try {
+        if (baseDirty) {
+          baseDirty = false;
+          paintBase();
+        }
+        if (liveDirty) {
+          liveDirty = false;
+          paintLive();
+        }
+      } catch (error) {
+        reportProblem(`Map: ${(error as Error)?.stack ?? error}`); // the next change draws again
       }
       if (more) invalidate(true);
     };
@@ -1084,15 +1091,18 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
             .catch(() => (loadingRoads = ""));
         }
         const wanted = `${l.id}:${pictureSource(l)}`;
-        if (loadingPicture !== wanted) {
+        const lost = graphicsLost.value !== losses;
+        losses = graphicsLost.value;
+        if (loadingPicture !== wanted || lost) {
           loadingPicture = wanted;
           if (picture?.id !== l.id) {
             picture = null;
             pictureRef.current!.replaceChildren();
           }
-          loadPicture(l)
+          const attempt = losses;
+          loadPicture(l, picture)
             .then((loaded) => {
-              if (!loaded || loadingPicture !== wanted) return;
+              if (!loaded || loadingPicture !== wanted || losses !== attempt) return;
               picture = loaded;
               pictureRef.current!.replaceChildren(...loaded.copies);
               invalidate(true);
@@ -1130,6 +1140,10 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
       effect(() => {
         // Recompute terrain cover when the sites, their state or the altitude change.
         const l = level.value, v = variant.value, c = core.value, p = prefs.value;
+        if (graphicsLost.value !== coverLosses) {
+          coverLosses = graphicsLost.value;
+          forgetCover();
+        }
         if (!p.layers.cover) {
           clearCover();
           return;

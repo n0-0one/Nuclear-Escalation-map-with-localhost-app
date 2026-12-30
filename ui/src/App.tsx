@@ -4,11 +4,13 @@ import { MapView } from "./map/MapView";
 import { level, loadError, notice, noticeRestart, prefs, snapshot } from "./store";
 import { isDesktop, shell } from "./transport";
 import { Bar, openPopover, settingsOpen, ThreatChip } from "./ui/Bar";
-import { startUpdateChecks } from "./ui/updates";
+import { UpdateBanner } from "./ui/Update";
+import { bannerShown, startUpdateChecks } from "./ui/updates";
 import { FILTERS, pickFilter, selected, setPref } from "./store";
 import { closeSettings, SettingsDialog } from "./ui/Settings";
 import { announceUpdate, Changelog, changelogOpen } from "./ui/Changelog";
 import { HoverCard, Sidebar } from "./ui/Sidebar";
+import { Safe } from "./ui/Safe";
 import { cancelUninstall, UninstallDialog } from "./ui/Uninstall";
 
 const cursor = signal<[number, number] | null>(null);
@@ -114,23 +116,27 @@ export function App() {
   useShortcuts();
   return (
     <div class="app" onPointerDownCapture={(e) => !(e.target as HTMLElement).closest(".anchor") && openPopover.value && (openPopover.value = null)}>
-      <MapView onCursor={(world) => (cursor.value = world)} />
-      <Bar />
-      <ThreatChip />
-      <Sidebar />
-      <HoverCard />
-      <Readout />
-      {loadError.value && <div class="banner error material">{loadError.value}</div>}
-      {!loadError.value && notice.value && (
-        <div class="banner material">
-          <span>{notice.value}</span>
-          {noticeRestart.value && <button onClick={() => shell("restart_app")}>Restart now</button>}
-          <button class="plain" onClick={() => ((notice.value = null), (noticeRestart.value = false))}>Later</button>
-        </div>
-      )}
-      <SettingsDialog />
-      <Changelog />
-      <UninstallDialog />
+      <Safe name="Map"><MapView onCursor={(world) => (cursor.value = world)} /></Safe>
+      <Safe name="Bar"><Bar /></Safe>
+      <Safe name="Messages"><ThreatChip /></Safe>
+      <Safe name="Side panel"><Sidebar /></Safe>
+      <Safe name="Card"><HoverCard /></Safe>
+      <Safe name="Readout"><Readout /></Safe>
+      <div class="banners">
+        {loadError.value && <div class="banner error material">{loadError.value}</div>}
+        {/* updating restarts the app too, and brings the newest map data along */}
+        {!loadError.value && !bannerShown.value && notice.value && (
+          <div class="banner material">
+            <span>{notice.value}</span>
+            {noticeRestart.value && <button onClick={() => shell("restart_app")}>Restart now</button>}
+            <button class="plain" onClick={() => ((notice.value = null), (noticeRestart.value = false))}>Later</button>
+          </div>
+        )}
+        <UpdateBanner />
+      </div>
+      <Safe name="Settings"><SettingsDialog /></Safe>
+      <Safe name="Changelog"><Changelog /></Safe>
+      <Safe name="Uninstall"><UninstallDialog /></Safe>
     </div>
   );
 }
