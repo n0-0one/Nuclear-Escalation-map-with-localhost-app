@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [installed, installed again, recovery, update]
+        part: [restarts 1, restarts 2, restarts 3, restarts 4, recovery]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,7 +31,11 @@ jobs:
         shell: pwsh
         run: |
           reg.exe add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v "*" /t REG_SZ /d "--remote-debugging-port=9333" /f
-          ./tools/try-windows.ps1 ("${{ matrix.part }}" -split " ")[0]
+          if ("${{ matrix.part }}" -eq "recovery") { ./tools/try-windows.ps1 recovery; exit }
+          Expand-Archive out/Nuclear-Thunder-Live-Portable.zip D:/app
+          Push-Location tools
+          node try-windows-app.mjs D:/app/Nuclear-Thunder-Live/Nuclear-Thunder-Live.exe ../out/screenshots --restarts 28
+          if ($LASTEXITCODE -ne 0) { throw "It crashed." }
       - name: What crashed
         if: always()
         shell: pwsh
@@ -40,9 +44,8 @@ jobs:
           $dumps | ForEach-Object { "$($_.Name) $($_.LastWriteTimeUtc.ToString('o')) $($_.Length)" }
           New-Item -ItemType Directory -Force out/dumps | Out-Null
           $dumps | Copy-Item -Destination out/dumps
-          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue
-          "debugger: $($cdb.FullName)"
-          if ($cdb) { $dumps | ForEach-Object { & $cdb.FullName -z $_.FullName -c ".ecxr; k 40; !analyze -v; q" 2>&1 | Select-Object -Last 140 } }
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+          $dumps | ForEach-Object { & $cdb -z $_.FullName -y "srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c ".ecxr; k 40; !analyze -v; q" 2>&1 | Select-Object -Last 150 }
           Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error" } -MaxEvents 5 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('o')) $($_.Message)" }
       - uses: actions/upload-artifact@v4
         if: always()

@@ -14,6 +14,7 @@
 //   --recover     ends or freezes the processes that draw the window, one after the other
 //   --update      installs the newest published version from inside the app
 //   --takeover <old.exe>  starts while the old version, on the same data, is still closing
+//   --restarts <times>    opens and closes it again and again
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -46,10 +47,11 @@ const version = () => powershell(`(Get-Item -LiteralPath '${resolve(exe).replace
 const running = () => JSON.parse(powershell(`ConvertTo-Json -Compress @(Get-Process | Where-Object { $_.Path -eq '${resolve(exe).replaceAll("'", "''")}' } | ForEach-Object { $_.Id })`));
 
 mkdirSync(out, { recursive: true });
-let app = null, exited = null;
+let app = null, exited = null, said = "";
 function start(program, more = {}) {
   exited = null;
-  const started = spawn(program, [], { env: { ...process.env, NTL_DEMO: "northern_islands", ...more }, stdio: "ignore" });
+  const started = spawn(program, [], { env: { ...process.env, NTL_DEMO: "northern_islands", ...more }, stdio: ["ignore", "ignore", "pipe"] });
+  started.stderr.on("data", (text) => (said += text)); // a crash says where it happened
   started.on("exit", (code) => app === started && (exited = code ?? "signal"));
   return started;
 }
@@ -81,9 +83,9 @@ async function tell(target, method, params = {}, answer = true) {
         socket.onopen = () => (socket.send(JSON.stringify({ id: 1, method, params })), answer || setTimeout(done, 300));
         socket.onmessage = (event) => {
           const message = JSON.parse(event.data);
-          if (message.id === 1) message.error ? failed(new Error(message.error.message)) : done(message.result);
+          if (message.id === 1) message.error && answer ? failed(new Error(message.error.message)) : done(message.result);
         };
-        socket.onerror = () => failed(new Error("no connection"));
+        socket.onerror = () => (answer ? failed(new Error("no connection")) : done());
       }),
       sleep(4000).then(() => { throw new Error(`no answer to ${method}`); }),
     ]);
@@ -204,6 +206,19 @@ async function recover(main) {
   console.log((await ask(`window.__TAURI_INTERNALS__.invoke("recent_problems")`)).map((line) => `    ${line}`).join("\n"));
 }
 
+/** Opens and closes the app the way a person does, sooner or later after it has opened. */
+async function restarts(times) {
+  for (let i = 1; i <= times; i++) {
+    app = start(exe);
+    await until("the window", 60, () => ask(`!!document.querySelector(".cap-clock")`));
+    await sleep((i * 730) % 3100);
+    powershell(`(Get-Process -Id ${app.pid}).CloseMainWindow()`);
+    await until("the app to close", 20, () => exited !== null);
+    if (exited !== 0) throw new Error(`Closing it for time ${i} ended with code ${exited} (0x${(exited >>> 0).toString(16)}).`);
+  }
+  check(true, `opened and closed ${times} times`);
+}
+
 /** The button in the app: download, check, install, restart. */
 async function update(main) {
   const [old, before] = [app.pid, version()];
@@ -232,6 +247,10 @@ async function update(main) {
 }
 
 try {
+  if (flags.includes("--restarts")) {
+    await restarts(Number(flags[flags.indexOf("--restarts") + 1]));
+    process.exit(0);
+  }
   const old = flags.includes("--takeover") && flags[flags.indexOf("--takeover") + 1];
   if (old) {
     check(existsSync(old), `the version before is there: ${old}`);
@@ -258,7 +277,7 @@ try {
   process.exit(0);
 } catch (error) {
   console.error(error);
-  console.error(`The app ${exited === null ? "is running" : `closed with code ${exited}`}.`);
+  console.error(`The app ${exited === null ? "is running" : `closed with code ${exited}`}.${said && ` It said: ${said}`}`);
   try {
     look("failed");
     const list = "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'nuclear|webview2' } | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.CommandLine }";

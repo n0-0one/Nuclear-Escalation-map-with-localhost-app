@@ -30,6 +30,7 @@ export const graphicsLost = signal(0);
 let probe: CanvasRenderingContext2D | null = null;
 let eye: CanvasRenderingContext2D | null = null;
 let rebuildTimer = 0;
+let rebuiltAt = 0;
 
 const fillProbe = () => {
   if (!probe) return;
@@ -41,13 +42,14 @@ function rebuild(why: string) {
   // every canvas reports the loss on its own: answer once, when all of them are back
   rebuildTimer = window.setTimeout(() => {
     rebuildTimer = 0;
+    rebuiltAt = Date.now();
     reportProblem(`The graphics were lost (${why}); drawing everything again.`);
     fillProbe();
     graphicsLost.value = graphicsLost.peek() + 1;
   }, 150);
 }
-/** Asks the desktop side for the same when only that side noticed. */
-export const graphicsGone = () => rebuild("the graphics process was restarted");
+/** The desktop side has seen it too: that only matters when this side has not. */
+const graphicsGone = () => Date.now() - rebuiltAt > 5000 && rebuild("the graphics process was restarted");
 
 function look() {
   if (!probe || !eye || document.visibilityState !== "visible" || rebuildTimer) return;

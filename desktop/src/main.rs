@@ -420,6 +420,7 @@ fn main() {
 
             // The main window is created here (not in tauri.conf.json) so a
             // portable copy can keep its browser data in its own folder too.
+            window::write_down_crashes(&handle);
             window::open_main(&handle)?;
             window::watch(handle.clone());
             appupdate::watch(handle, pack_dir, data_root);

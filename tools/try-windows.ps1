@@ -52,6 +52,7 @@ switch ($What) {
     Write-Host "The app was restarted after the update."
     $again | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 3
+    Try-App $exe @("--restarts", "8")
     Try-App $exe @("--use", "--uninstall")
     ./tools/find-traces.ps1
   }

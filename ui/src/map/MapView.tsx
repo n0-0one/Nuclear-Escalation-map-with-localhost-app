@@ -81,6 +81,8 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
     let fitted = "", loadingPicture = "", loadingRoads = "";
     /** How often the graphics had been lost when the picture and the cover were last made. */
     let losses = 0, coverLosses = 0;
+    /** Goes up when the map picture has to be tried again. */
+    const again = signal(0);
     let baseDirty = true, liveDirty = true, frame = 0, lastFrame = 0;
     /** A wheel zoom that is still gliding to its target, around the pointer. */
     let zooming: { ppm: number; px: number; py: number } | null = null;
@@ -1091,6 +1093,7 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
             .catch(() => (loadingRoads = ""));
         }
         const wanted = `${l.id}:${pictureSource(l)}`;
+        again.value;
         const lost = graphicsLost.value !== losses;
         losses = graphicsLost.value;
         if (loadingPicture !== wanted || lost) {
@@ -1107,7 +1110,12 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
               pictureRef.current!.replaceChildren(...loaded.copies);
               invalidate(true);
             })
-            .catch(() => (loadingPicture = ""));
+            .catch((error) => {
+              if (loadingPicture !== wanted) return;
+              loadingPicture = "";
+              reportProblem(`The map picture could not be loaded: ${error}`);
+              setTimeout(() => (again.value = again.peek() + 1), 3000);
+            });
         }
         invalidate(true);
       }),

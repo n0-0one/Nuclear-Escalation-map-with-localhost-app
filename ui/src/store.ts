@@ -381,9 +381,15 @@ export function start() {
     selected.value = null;
     packJson<Level>(ref.file)
       .then((l) => {
-        if (loading === id) level.value = l;
+        if (loading !== id) return;
+        level.value = l;
+        loadError.value = null;
       })
-      .catch((e) => (loadError.value = `Map "${ref.name}" could not be loaded (${e.message}).`));
+      .catch((e) => {
+        if (loading !== id) return;
+        loadError.value = `Map "${ref.name}" could not be loaded (${e.message}). Trying again…`;
+        setTimeout(() => loading === id && (loading = ""), 3000); // the next snapshot tries again
+      });
   });
 }
 

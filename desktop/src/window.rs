@@ -150,7 +150,7 @@ impl Windows {
 
     /// Writes a problem down, for "Copy diagnostics". The file stays on this computer.
     pub fn note(&self, what: &str) {
-        let _one_at_a_time = self.writing.lock();
+        let _one_at_a_time = self.writing.try_lock();
         let old = std::fs::read_to_string(&self.log).unwrap_or_default();
         let kept = if old.len() as u64 > LOG_LIMIT {
             let half = old.lines().skip(old.lines().count() / 2);
@@ -184,6 +184,17 @@ fn utc_now() -> String {
     let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+/// From now on a crash of the app itself is written down as well, with its place in the code.
+pub fn write_down_crashes(app: &AppHandle) {
+    let (app, usual) = (app.clone(), std::panic::take_hook());
+    std::panic::set_hook(Box::new(move |crash| {
+        if let Some(state) = app.try_state::<App>() {
+            state.windows.note(&format!("Crash: {crash}"));
+        }
+        usual(crash);
+    }));
 }
 
 fn windows(app: &AppHandle) -> tauri::State<'_, App> {
