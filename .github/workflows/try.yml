@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [restarts 1, restarts 2, restarts 3, restarts 4, recovery]
+        part: [updates 1, updates 2, updates 3, updates 4, recovery]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,10 +32,25 @@ jobs:
         run: |
           reg.exe add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v "*" /t REG_SZ /d "--remote-debugging-port=9333" /f
           if ("${{ matrix.part }}" -eq "recovery") { ./tools/try-windows.ps1 recovery; exit }
-          Expand-Archive out/Nuclear-Thunder-Live-Portable.zip D:/app
-          Push-Location tools
-          node try-windows-app.mjs D:/app/Nuclear-Thunder-Live/Nuclear-Thunder-Live.exe ../out/screenshots --restarts 28
-          if ($LASTEXITCODE -ne 0) { throw "It crashed." }
+          $setup = (Resolve-Path out/Nuclear-Thunder-Live-Setup.exe).Path
+          Start-Process $setup "/S" -PassThru | ForEach-Object { $_.WaitForExit(200000) | Out-Null }
+          $exe = (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live") -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
+          $env:NTL_DEMO = "archipelago"
+          function Dumps { @(Get-ChildItem "$env:LOCALAPPDATA\CrashDumps" -Filter *.dmp -ErrorAction SilentlyContinue).Count }
+          function Now([string]$what) { "{0:HH:mm:ss.fff} {1}: {2} dumps, running {3}" -f (Get-Date).ToUniversalTime(), $what, (Dumps), ((Get-Process nuclear-thunder-live -ErrorAction SilentlyContinue).Id -join " ") }
+          for ($i = 1; $i -le 9; $i++) {
+            $p = Start-Process -FilePath $exe -PassThru
+            Start-Sleep -Milliseconds (2000 + 900 * $i)
+            Now "$i started $($p.Id)"
+            Start-Process $setup @("/S", "/UPDATE", "/R") -PassThru | ForEach-Object { $_.WaitForExit(200000) | Out-Null }
+            Now "$i updated"
+            Start-Sleep -Milliseconds (1500 + 700 * $i)
+            Now "$i restarted"
+            Get-Process nuclear-thunder-live -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Milliseconds (300 * $i)
+            Now "$i stopped"
+            if (Dumps) { throw "It crashed." }
+          }
       - name: What crashed
         if: always()
         shell: pwsh

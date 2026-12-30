@@ -5,7 +5,7 @@
 // costs next to nothing, which matters with a game running next to it.
 
 import { useEffect, useRef } from "preact/hooks";
-import { effect } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 import { packJson } from "../transport";
 import { convoysShown, core, crowds, enemyTeam, eraIndex, focusOn, focusRequest, guide, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, level, prefs, selected, setPref, siteName, siteShown, siteStates, snapshot, variant, viewVariant } from "../store";
 import { buildingIcon, iconBitmap, iconVersion, loadIcons, SITE_ICON } from "./icons";

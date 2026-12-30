@@ -199,10 +199,28 @@ async function recover(main) {
   await after("the page crashes", "page", async () => tell(await mainTarget(), "Page.crash", {}, false));
   await after("the whole browser behind the window ends", "browser", () =>
     powershell(`Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.ParentProcessId -eq ${app.pid} -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`));
+  await sleep(32000); // it has to work for a while before new trouble counts as new
   await after("the page freezes", "frozen", async () => {
     powershell(`(New-Object -ComObject WScript.Shell).AppActivate(${app.pid})`);
     await tell(await mainTarget(), "Runtime.evaluate", { expression: "for (;;);" }, false);
   }, 260);
+
+  console.log("--- the page keeps crashing");
+  const old = app.pid;
+  await sleep(32000);
+  for (let i = 0; i < 3 && exited === null; i++) {
+    await tell(await until("the page", 40, mainTarget), "Page.crash", {}, false).catch(() => {});
+    await sleep(5000);
+  }
+  await until("the app to start itself again", 30, () => exited !== null);
+  const [now] = await until("the new copy", 30, () => {
+    const ids = running().filter((id) => id !== old);
+    return ids.length ? ids : null;
+  });
+  await until("its window with the battle", 60, clock);
+  app = { pid: now, kill: () => powershell(`Stop-Process -Id ${now} -Force`) };
+  await sleep(4000);
+  check(look("restarted").colours > whole.colours * 0.6, "in the end the app started itself again, and the map is on the screen");
   console.log((await ask(`window.__TAURI_INTERNALS__.invoke("recent_problems")`)).map((line) => `    ${line}`).join("\n"));
 }
 
