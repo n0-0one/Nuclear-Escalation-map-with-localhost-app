@@ -1,6 +1,8 @@
 // The panel on the right: strike targets, air defence, convoys and the log,
 // or the details of the site you clicked.
 
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { command } from "../transport";
 import { core, enemyTeam, eraIndex, focusOn, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, prefs, selected, setPref, siteName, siteStates, snapshot, variant, BUILDING_SLOT, type SiteState } from "../store";
 import type { Alert, Convoy, Cue, Site, Snapshot, Variant } from "../types";
@@ -386,12 +388,9 @@ function UnitHoverCard({ siteIndex, slot, at, v }: { siteIndex: number; slot: nu
       : unit[2] ? "On the map now" : "Seen earlier";
   // a ship is where it sails now, not where the mission starts it
   const here = siteStates.value.get(siteIndex)?.ship?.p ?? placement.p;
-  const width = 346;
-  const left = at.x + 18 + width > window.innerWidth ? at.x - width - 18 : at.x + 18;
-  const top = Math.max(8, Math.min(at.y - 20, window.innerHeight - 220));
   void eraIndex.value;
   return (
-    <div class="hover unit-hover material" style={{ left: `${left}px`, top: `${top}px`, width: `${width}px` }}>
+    <PointerCard at={at} width={346} name="unit-hover">
       <div class="unit-hover-head">
         <UnitPicture spec={spec} dead={dead} enemy={enemy} />
         <div class="unit-hover-text">
@@ -410,15 +409,28 @@ function UnitHoverCard({ siteIndex, slot, at, v }: { siteIndex: number; slot: nu
       </dl>
       {status && <span class={`unit-status ${dead ? "dead" : unit?.[2] ? "seen" : ""}`}>{status}{unit?.[3] != null && dead ? ` · ${unit[3] > 0 ? `may return in ${clock(unit[3])}` : "may be back"}` : ""}</span>}
       {spec?.img_by && <span class="photo-by">{pictureCredit(spec)}</span>}
-    </div>
+    </PointerCard>
   );
 }
 
-/** Keeps a card of the given size next to the pointer and inside the window. */
-function placeCard(at: { x: number; y: number }, width: number, height: number) {
-  const left = at.x + 18 + width > window.innerWidth ? at.x - width - 18 : at.x + 18;
-  const top = Math.max(8, Math.min(at.y - 20, window.innerHeight - height - 8));
-  return { left: `${left}px`, top: `${top}px`, width: `${width}px` };
+/** A card next to the pointer. It measures itself, so all of it is always inside the window. */
+function PointerCard({ at, width, name, children }: { at: { x: number; y: number }; width: number; name?: string; children: ComponentChildren }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ height: 0, wide: false });
+  useLayoutEffect(() => {
+    const height = box.current!.offsetHeight;
+    // too tall even for the whole window: three pictures in a row instead of two
+    const wide = size.wide || height > window.innerHeight - 16;
+    if (height !== size.height || wide !== size.wide) setSize({ height, wide });
+  });
+  const across = size.wide ? Math.round(width * 1.45) : width;
+  const left = at.x + 18 + across > window.innerWidth ? Math.max(8, at.x - across - 18) : at.x + 18;
+  const top = Math.max(8, Math.min(at.y - 20, window.innerHeight - size.height - 8));
+  return (
+    <div ref={box} class={`hover material ${name ?? ""} ${size.wide ? "wide" : ""}`} style={{ left: `${left}px`, top: `${top}px`, width: `${across}px` }}>
+      {children}
+    </div>
+  );
 }
 
 /** A depot building: what it is, how much it takes to destroy, which site it belongs to. */
@@ -433,7 +445,7 @@ function BuildingHoverCard({ siteIndex, index, at, v }: { siteIndex: number; ind
   const dead = known ? known[0] === "destroyed" : isLive.value && !!state?.destroyed;
   const name = spec?.n ?? building.u.replace(/^nt_/, "").replace(/_/g, " ");
   return (
-    <div class="hover unit-hover material" style={placeCard(at, 346, 190)}>
+    <PointerCard at={at} width={346} name="unit-hover">
       <div class="unit-hover-head">
         <BuildingPicture img={spec?.img} dead={dead} />
         <div class="unit-hover-text">
@@ -449,7 +461,7 @@ function BuildingHoverCard({ siteIndex, index, at, v }: { siteIndex: number; ind
       </dl>
       {dead && <span class="unit-status dead">{known?.[1] === "likely" ? "Probably destroyed" : "Destroyed"}{known?.[3] != null && known[3] > 0 ? ` · repaired in ${clock(known[3])}` : ""}</span>}
       {!dead && known?.[2] && <span class="unit-status seen">Standing · on the map now</span>}
-    </div>
+    </PointerCard>
   );
 }
 
@@ -461,9 +473,8 @@ function ConvoyHoverCard({ id, at, v }: { id: number; at: { x: number; y: number
   const makeup = convoyMakeup(convoy);
   const from = convoy.from !== null ? v.sites[convoy.from] : null, to = convoy.to !== null ? v.sites[convoy.to] : null;
   const how = convoy.state === "observed" ? "On the map now" : convoy.state === "predicted" ? `Estimated · unseen for ${clock(convoy.unseen_s ?? 0)}` : "Expected to leave soon";
-  const tiles = makeup.reduce((n, group) => n + Math.ceil(group.units.length / 2), 0);
   return (
-    <div class="hover material" style={placeCard(at, 300, 120 + tiles * 92 + makeup.length * 18)}>
+    <PointerCard at={at} width={300}>
       <span class={`tag ${convoy.enemy ? "enemy" : "friendly"}`}>{convoy.enemy ? "Enemy" : "Friendly"} {convoy.kind === "armor" ? "armoured column" : convoy.kind === "supply" ? "supply column" : "column"}</span>
       <b class="hover-title">{convoy.n} vehicles</b>
       <span class="hover-sub">{how}</span>
@@ -487,7 +498,7 @@ function ConvoyHoverCard({ id, at, v }: { id: number; at: { x: number; y: number
           </div>
         </div>
       ))}
-    </div>
+    </PointerCard>
   );
 }
 
@@ -500,7 +511,7 @@ const SITE_SYMBOL: Record<string, string> = {
 function ClusterHoverCard({ members, at, v }: { members: number[]; at: { x: number; y: number }; v: Variant }) {
   const states = siteStates.value, live = isLive.value;
   return (
-    <div class="hover material" style={placeCard(at, 280, 70 + members.length * 30)}>
+    <PointerCard at={at} width={280}>
       <b class="hover-title">{members.length} sites here</b>
       <span class="hover-sub dim">Zoom in or click to see them apart</span>
       <ul class="cluster-list">
@@ -517,7 +528,7 @@ function ClusterHoverCard({ members, at, v }: { members: number[]; at: { x: numb
           );
         })}
       </ul>
-    </div>
+    </PointerCard>
   );
 }
 
@@ -552,12 +563,8 @@ export function HoverCard() {
     if (unit[0] === "destroyed" && unit[3] !== null && unit[3] > 0) back = back === null ? unit[3] : Math.min(back, unit[3]);
   }
   const maybe = live && (snapshot.value?.suspects ?? []).some((sus) => sus.units.some(([si]) => si === index));
-  // keep the card inside the window
-  const width = 280, height = 96 + Math.ceil(Math.max(1, groups.length) / 2) * 92 + Math.ceil(buildings.length / 2) * 92 + (back !== null ? 18 : 0) + (maybe ? 18 : 0);
-  const left = at.x + 18 + width > window.innerWidth ? at.x - width - 18 : at.x + 18;
-  const top = Math.max(8, Math.min(at.y - 20, window.innerHeight - height - 8));
   return (
-    <div class="hover material" style={{ left: `${left}px`, top: `${top}px`, width: `${width}px` }}>
+    <PointerCard at={at} width={280}>
       <span class={`tag ${enemy ? "enemy" : "friendly"}`}>{enemy ? "Enemy" : "Friendly"}{state?.captured ? " · captured" : ""}</span>
       <b class="hover-title">{siteName(site)}</b>
       <span class="hover-sub">
@@ -602,6 +609,6 @@ export function HoverCard() {
         </div>
       )}
       {groups.length === 0 && buildings.length === 0 && <span class="hover-sub">No units here in this BR bracket.</span>}
-    </div>
+    </PointerCard>
   );
 }

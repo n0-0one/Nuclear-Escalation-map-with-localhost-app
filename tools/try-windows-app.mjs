@@ -5,7 +5,7 @@
 //
 //   node tools/try-windows-app.mjs <program.exe> <folder for screenshots> [--uninstall]
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
@@ -99,6 +99,14 @@ try {
   process.exit(0);
 } catch (error) {
   console.error(error);
+  console.error(`The app ${exited === null ? "is running" : `closed with code ${exited}`}.`);
+  try {
+    const list = "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'nuclear|webview2' } | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.CommandLine }";
+    console.error(execFileSync("powershell", ["-NoProfile", "-Command", list], { encoding: "utf8" }).split("\n").map((l) => l.slice(0, 900)).join("\n"));
+    console.error(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).text());
+  } catch (more) {
+    console.error(String(more));
+  }
   app.kill();
   process.exit(1);
 }
