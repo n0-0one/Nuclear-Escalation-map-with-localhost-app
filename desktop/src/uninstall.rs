@@ -39,8 +39,29 @@ pub struct Places {
     pub profile: Vec<PathBuf>,
     /// Shortcuts the installer may have made.
     pub shortcuts: Vec<PathBuf>,
+    /// The app's icon where the user pinned it (taskbar, Start menu).
+    pub pins: Vec<PathBuf>,
     /// Installers downloaded by the updater.
     pub updates: PathBuf,
+}
+
+/// Shortcuts in this folder that start this program.
+pub fn shortcuts_to(program: &Path, folder: &Path) -> Vec<PathBuf> {
+    let path = program.display().to_string().to_ascii_lowercase();
+    let wide: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|file| file.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")))
+        .filter(|file| {
+            // a shortcut holds the path of its program as plain text, in one encoding or both
+            let content = std::fs::read(file).unwrap_or_default().to_ascii_lowercase();
+            [path.as_bytes(), &wide].iter().any(|p| content.windows(p.len()).any(|w| w == *p))
+        })
+        .collect()
 }
 
 fn measure(path: &Path) -> (u64, u64) {
@@ -125,6 +146,9 @@ pub fn plan(places: &Places) -> Vec<Item> {
     for shortcut in &places.shortcuts {
         add("Shortcut", shortcut, None);
     }
+    for pin in &places.pins {
+        add("Its icon on the taskbar", pin, None);
+    }
     add("Downloaded updates", &places.updates, None);
     if !places.portable {
         items.push(Item {
@@ -181,10 +205,14 @@ fn finish(places: &Places) -> Result<(), String> {
         .current_dir(std::env::temp_dir())
         .creation_flags(CREATE_NO_WINDOW)
         .env("NTL_PROGRAM", places.program())
+        .env("NTL_APP", &places.exe)
         .env("NTL_DATA", &places.data)
         .env("NTL_UPDATES", &places.updates);
     for (name, folder) in ["NTL_PROFILE_1", "NTL_PROFILE_2"].iter().zip(&places.profile) {
         command.env(name, folder);
+    }
+    for (name, pin) in ["NTL_PIN_1", "NTL_PIN_2", "NTL_PIN_3"].iter().zip(&places.pins) {
+        command.env(name, pin);
     }
     if places.portable {
         command.env("NTL_EXE", &places.exe);
@@ -239,6 +267,7 @@ mod tests {
             data: app.join("user-data"),
             profile: vec![root.join("Roaming/app"), root.join("Local/app")],
             shortcuts: Vec::new(),
+            pins: Vec::new(),
             updates: root.join("Temp/updates"),
         };
         std::fs::create_dir_all(places.profile[1].join("EBWebView")).unwrap();
@@ -281,6 +310,20 @@ mod tests {
         run(&places).unwrap();
         assert!(!folder.exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finds_the_pinned_icon_by_the_program_it_starts() {
+        let folder = std::env::temp_dir().join(format!("ntl-pins-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = Path::new(r"C:\Games\Nuclear-Thunder-Live\Nuclear-Thunder-Live.exe");
+        let text = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let link = |path: &str| [vec![0x4c, 0, 0, 0], text(path), vec![0, 0]].concat();
+        std::fs::write(folder.join("Map.lnk"), link(r"c:\games\nuclear-thunder-live\NUCLEAR-THUNDER-LIVE.EXE")).unwrap();
+        std::fs::write(folder.join("War Thunder.lnk"), link(r"C:\Games\War Thunder\launcher.exe")).unwrap();
+        std::fs::write(folder.join("Nuclear Thunder Live.lnk"), link(r"D:\another copy\Nuclear-Thunder-Live.exe")).unwrap();
+        assert_eq!(shortcuts_to(program, &folder), [folder.join("Map.lnk")]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

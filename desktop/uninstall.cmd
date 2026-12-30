@@ -7,10 +7,12 @@ rem removes what is left, and finally deletes itself. The app passes the places
 rem in these variables; it checks beforehand that they are its own:
 rem
 rem   NTL_PROGRAM   folder the program was in
-rem   NTL_EXE       the program itself (portable copy only)
+rem   NTL_APP       full path of the program
+rem   NTL_EXE       the same, for a portable copy only: delete it here
 rem   NTL_DATA      settings, downloaded map data and battle recordings
 rem   NTL_PROFILE_1, NTL_PROFILE_2   the app's folders in your user profile
 rem   NTL_UPDATES   downloaded installers
+rem   NTL_PIN_1 to 3   its icon where you pinned it
 rem   NTL_KEY       the installer's own registry key (installed copy only)
 rem   NTL_PUBLISHER the key above it, removed only when nothing else is in it
 
@@ -28,6 +30,16 @@ if defined NTL_KEY (
   reg delete "%NTL_KEY%" /f >nul 2>nul
   reg query "%NTL_PUBLISHER%" 2>nul | findstr /R "." >nul || reg delete "%NTL_PUBLISHER%" /f >nul 2>nul
 )
+rem What Windows itself noted about this program: its name and when it was used.
+set "NTL_ID=io.github.n0-0one.nuclear-thunder-live"
+set "NTL_CV=HKCU\Software\Microsoft\Windows\CurrentVersion"
+for %%n in (FriendlyAppName ApplicationCompany) do reg delete "HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache" /v "%NTL_APP%.%%n" /f >nul 2>nul
+reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store" /v "%NTL_APP%" /f >nul 2>nul
+reg delete "%NTL_CV%\Search\JumplistData" /v "%NTL_ID%" /f >nul 2>nul
+for %%k in (AppBadgeUpdated AppLaunch AppSwitched ShowJumpView TrayButtonClicked) do (
+  reg delete "%NTL_CV%\Explorer\FeatureUsage\%%k" /v "%NTL_ID%" /f >nul 2>nul
+  reg delete "%NTL_CV%\Explorer\FeatureUsage\%%k" /v "%NTL_APP%" /f >nul 2>nul
+)
 (goto) 2>nul & del /f /q "%~f0"
 exit /b
 
@@ -37,6 +49,9 @@ if defined NTL_KEY if exist "%NTL_PROGRAM%\uninstall.exe" del /f /q "%NTL_PROGRA
 if defined NTL_EXE if exist "%NTL_EXE%" del /f /q "%NTL_EXE%" 2>nul
 if defined NTL_EXE if exist "%NTL_EXE%" set "NTL_LEFT=1"
 for %%v in (NTL_DATA NTL_PROFILE_1 NTL_PROFILE_2 NTL_UPDATES) do call :folder %%v
+if defined NTL_PIN_1 del /f /q "%NTL_PIN_1%" 2>nul
+if defined NTL_PIN_2 del /f /q "%NTL_PIN_2%" 2>nul
+if defined NTL_PIN_3 del /f /q "%NTL_PIN_3%" 2>nul
 rem without /s: the program's folder only goes when nothing of yours is in it
 if exist "%NTL_PROGRAM%\" rmdir "%NTL_PROGRAM%" 2>nul
 if defined NTL_KEY if exist "%NTL_PROGRAM%\uninstall.exe" set "NTL_LEFT=1"

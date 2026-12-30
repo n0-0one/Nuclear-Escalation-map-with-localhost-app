@@ -2,9 +2,9 @@
 # uninstalled: files and folders in the user's profile and the program folders,
 # and entries in the registry. Fails when there is something.
 #
-# Windows keeps notes of its own about every program that was ever started
-# (MuiCache, AppCompatFlags and the like). They are Windows', hold no data of
-# the app, and are only listed here.
+# Windows also keeps notes of its own about every program that was ever started.
+# The uninstaller clears the ones a program can reach. The others are Windows',
+# hold no data of the app, and are only listed here.
 
 $name = "nuclear.?thunder.?live|io\.github\.n0-0one"
 $places = @($env:USERPROFILE, $env:ProgramData, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path $_) }
@@ -33,7 +33,7 @@ if ($files.Count) { $files | ForEach-Object { Write-Host "LEFT: $_" }; throw "Un
 Write-Host "No files or folders are left."
 
 $found = @(Find-Registry | Select-Object -Unique)
-$windows = "MuiCache|AppCompatFlags|FeatureUsage|UserAssist|\\bam\\|Tracing|RADAR|WindowsRuntime|Search|CloudStore|Notifications"
+$windows = "UserAssist|\\bam\\|Tracing|RADAR|WindowsRuntime|CloudStore|Notifications"
 $key = ""; $ours = @()
 foreach ($line in $found) {
   if ($line -match "^HKEY_") { $key = $line }
@@ -41,3 +41,4 @@ foreach ($line in $found) {
 }
 if ($ours.Count) { $ours | ForEach-Object { Write-Host "LEFT: $_" }; throw "Uninstalling left entries in the registry." }
 Write-Host "No registry entries are left."
+$global:LASTEXITCODE = 0 # "reg query" reports 1 when it finds nothing, which is what we want

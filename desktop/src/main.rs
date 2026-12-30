@@ -119,9 +119,15 @@ fn places(app: &tauri::AppHandle, state: &App) -> Result<uninstall::Places, Stri
         profile.extend(paths.app_local_data_dir());
         profile.dedup();
     }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let pins = std::env::var_os("APPDATA").map_or(Vec::new(), |dir| {
+        let pinned = PathBuf::from(dir).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned");
+        ["TaskBar", "StartMenu"].iter().flat_map(|name| uninstall::shortcuts_to(&exe, &pinned.join(name))).collect()
+    });
     Ok(uninstall::Places {
-        exe: std::env::current_exe().map_err(|e| e.to_string())?,
+        exe,
         portable,
+        pins,
         data: state.data_root.clone(),
         profile,
         shortcuts,

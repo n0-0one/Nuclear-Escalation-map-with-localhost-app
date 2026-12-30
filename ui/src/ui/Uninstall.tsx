@@ -77,7 +77,7 @@ export function UninstallDialog() {
               })}
             </ul>
           )}
-          <p class="hint">Not touched: War Thunder, your replays, and Microsoft WebView2, which belongs to Windows.</p>
+          <p class="hint">Also cleared: the app's name in Windows' own list of programs you have used. Not touched: War Thunder, your replays, and Microsoft WebView2, which belongs to Windows.</p>
           {problem.value && <p class="hint strong">{problem.value}</p>}
         </div>
         <footer>

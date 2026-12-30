@@ -45,6 +45,7 @@
     "items": [
      "The mini map is now a real map: the game's picture, north at the top like the game's own map, and only what is within 40 km.",
      "The messages at the top of the map are shorter and sit next to each other.",
+     "Cards at the mouse pointer always fit into the window, and Esc closes every dialog.",
      "Weapons and vehicles that only had an internal name in the game's files have proper names."
     ]
    },
