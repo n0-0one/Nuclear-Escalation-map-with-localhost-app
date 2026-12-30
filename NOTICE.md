@@ -3,7 +3,7 @@
 **Nuclear Thunder Live** continues two earlier projects:
 
 - [Nuclear Thunder Interactive Map](https://github.com/majorlier/nuclear-thunder-interactive-map) by **majorlier** - the original interactive map. This app uses data that project produces: unit placements, mission rules and unit ranges extracted from the datamine, plus terrain heights, road networks, navigation meshes and tactical map pictures extracted from the game client. Only data is used; the map interface here is new.
-- [Nuclear-Escalation-map-with-localhost-app](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app) - the first live version, whose field notes on the game's local web interface shaped this one.
+- the first live version of this app by the same author, whose field notes on the game's local web interface shaped this one.
 
 Game data comes from the public [War Thunder Datamine](https://github.com/gszabi99/War-Thunder-Datamine) by gszabi99. The exact revisions used are recorded in `data/manifest.json`.
 

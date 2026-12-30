@@ -6,7 +6,7 @@ use crate::engine::{Engine, Settings};
 use crate::link::Link;
 use crate::pack::Pack;
 use crate::sim::Sim;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -59,7 +59,6 @@ struct Recorder {
 struct Inner {
     engine: Engine,
     demo: Option<Demo>,
-    link: Link,
     latest: Arc<String>,
     settings_path: Option<PathBuf>,
     record_dir: Option<PathBuf>,
@@ -67,9 +66,28 @@ struct Inner {
     game_base: Option<String>,
 }
 
+/// The engine's snapshot plus what only the host knows.
+#[derive(Serialize)]
+struct Published<'a> {
+    #[serde(flatten)]
+    snapshot: &'a crate::engine::Snapshot,
+    demo: Option<DemoState>,
+    recording: Option<String>,
+}
+
+#[derive(Serialize)]
+struct DemoState {
+    speed: f64,
+    t: f64,
+}
+
 #[derive(Clone)]
 pub struct Host {
     inner: Arc<Mutex<Inner>>,
+    /// The connection to the game has a lock of its own: a page can take the
+    /// game a second to answer, and the interface must never wait for that.
+    /// Take it before `inner` or without it, never while holding `inner`.
+    link: Arc<Mutex<Link>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -100,13 +118,13 @@ impl Host {
             inner: Arc::new(Mutex::new(Inner {
                 engine,
                 demo: None,
-                link,
                 latest,
                 settings_path,
                 record_dir,
                 recorder: None,
                 game_base,
             })),
+            link: Arc::new(Mutex::new(link)),
             stop: Arc::new(AtomicBool::new(false)),
         };
         let worker = host.clone();
@@ -124,6 +142,18 @@ impl Host {
             let now = started.elapsed().as_secs_f64();
             let dt = last_tick.elapsed().as_secs_f64().min(2.0);
             last_tick = Instant::now();
+            // Ask the game first, without holding up the interface.
+            let (in_demo, record) = {
+                let inner = self.inner.lock().unwrap();
+                let due = inner.recorder.as_ref().is_some_and(|r| r.due(now));
+                (inner.demo.is_some(), due)
+            };
+            let polled = (!in_demo).then(|| {
+                let mut link = self.link.lock().unwrap();
+                let frame = link.poll();
+                let pages = if record { Recorder::read(&link) } else { Vec::new() };
+                (frame, pages)
+            });
             let (text, pause) = {
                 let mut guard = self.inner.lock().unwrap();
                 let inner = &mut *guard;
@@ -140,39 +170,34 @@ impl Host {
                         demo.last_hud = demo.sim.last_hud_id();
                         frame
                     }
-                    None => {
-                        let frame = inner.link.poll();
-                        frame
-                    }
-                };
-                if inner.demo.is_none() {
-                    if let Some(recorder) = &mut inner.recorder {
-                        recorder.write(now, &inner.link);
-                        if recorder.bytes > RECORD_LIMIT {
-                            inner.recorder = None;
+                    // The demo was stopped a moment ago: ask the game on the next round.
+                    None => match polled {
+                        None => continue,
+                        Some((frame, pages)) => {
+                            if let Some(recorder) = &mut inner.recorder {
+                                recorder.write(now, pages);
+                                if recorder.bytes > RECORD_LIMIT {
+                                    inner.recorder = None;
+                                }
+                            }
+                            frame
                         }
-                    }
-                }
+                    },
+                };
                 inner.engine.ingest(&frame, now);
                 let snapshot = inner.engine.snapshot();
-                let mut value = serde_json::to_value(&snapshot).unwrap_or(Value::Null);
-                if let Value::Object(map) = &mut value {
-                    map.insert(
-                        "demo".into(),
-                        json!(inner
-                            .demo
-                            .as_ref()
-                            .map(|d| json!({"speed": d.speed, "t": d.sim.t.round()}))),
-                    );
-                    map.insert(
-                        "recording".into(),
-                        json!(inner
-                            .recorder
-                            .as_ref()
-                            .map(|r| r.path.display().to_string())),
-                    );
-                }
-                let text = value.to_string();
+                let text = serde_json::to_string(&Published {
+                    snapshot: &snapshot,
+                    demo: inner.demo.as_ref().map(|d| DemoState {
+                        speed: d.speed,
+                        t: d.sim.t.round(),
+                    }),
+                    recording: inner
+                        .recorder
+                        .as_ref()
+                        .map(|r| r.path.display().to_string()),
+                })
+                .unwrap_or_default();
                 inner.latest = Arc::new(text.clone());
                 let pause = match snapshot.link {
                     "battle" => 330,
@@ -207,6 +232,14 @@ impl Host {
 
     /// Runs one command from the interface.
     pub fn command(&self, name: &str, args: Value) -> Result<Value, String> {
+        if name == "map_image" {
+            // The game's own picture of the current map, for maps without bundled art.
+            if self.inner.lock().unwrap().demo.is_some() {
+                return Err("Not available in the demo".into());
+            }
+            let picture = self.link.lock().unwrap().map_image();
+            return Ok(json!(picture.ok_or("The game did not return a map picture")?));
+        }
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;
         match name {
@@ -290,10 +323,12 @@ impl Host {
             "demo_stop" => {
                 if inner.demo.take().is_some() {
                     inner.engine.reset_battle();
-                    inner.link = inner
+                    let fresh = inner
                         .game_base
                         .as_deref()
                         .map_or_else(Link::new, Link::with_base);
+                    drop(guard);
+                    *self.link.lock().unwrap() = fresh;
                 }
                 Ok(Value::Null)
             }
@@ -325,42 +360,39 @@ impl Host {
                 });
                 Ok(json!(path.display().to_string()))
             }
-            "map_image" => {
-                // The game's own picture of the current map, for maps without bundled art.
-                if inner.demo.is_some() {
-                    return Err("Not available in the demo".into());
-                }
-                let bytes = inner
-                    .link
-                    .map_image()
-                    .ok_or("The game did not return a map picture")?;
-                Ok(json!(bytes))
-            }
             other => Err(format!("Unknown command: {other}")),
         }
     }
 }
 
 impl Recorder {
-    /// Saves what the game reports, once a second, so a battle can be
-    /// examined later. Nothing leaves the computer.
-    fn write(&mut self, now: f64, link: &Link) {
-        if now - self.last_objects < 1.0 {
-            return;
-        }
-        self.last_objects = now;
-        for path in [
+    /// Once a second is enough to examine a battle later.
+    fn due(&self, now: f64) -> bool {
+        now - self.last_objects >= 1.0
+    }
+
+    /// Every page the game serves about the battle, as it is right now.
+    fn read(link: &Link) -> Vec<(&'static str, Value)> {
+        [
             "/map_obj.json",
             "/map_info.json",
             "/indicators",
             "/state",
             "/hudmsg?lastEvt=0&lastDmg=0",
             "/mission.json",
-        ] {
-            let Some(body) = link.raw(path) else { continue };
-            let Ok(parsed) = serde_json::from_str::<Value>(&body) else {
-                continue;
-            };
+        ]
+        .into_iter()
+        .filter_map(|path| Some((path, serde_json::from_str(&link.raw(path)?).ok()?)))
+        .collect()
+    }
+
+    /// Saves what the game reported. Nothing leaves the computer.
+    fn write(&mut self, now: f64, pages: Vec<(&'static str, Value)>) {
+        if pages.is_empty() {
+            return;
+        }
+        self.last_objects = now;
+        for (path, parsed) in pages {
             let line = json!({"t": (now * 100.0).round() / 100.0, "path": path, "body": parsed})
                 .to_string();
             if self

@@ -1,5 +1,8 @@
 export const km = (m: number) => (m >= 9950 ? `${Math.round(m / 1000)} km` : `${(m / 1000).toFixed(1)} km`);
 
+/** File sizes: "24 MB", "310 KB". */
+export const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
+
 export const clock = (s: number) => {
   const total = Math.max(0, Math.round(s));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;

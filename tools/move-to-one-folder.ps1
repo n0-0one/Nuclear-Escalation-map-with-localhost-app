@@ -10,7 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $App  = Join-Path $Target 'Nuclear Thunder Live'
-$Repo = 'https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app-V2'
+$Repo = 'https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app'
 $Temp = Join-Path $env:TEMP 'ntl-move'
 New-Item -ItemType Directory -Force $Target, $Temp | Out-Null
 

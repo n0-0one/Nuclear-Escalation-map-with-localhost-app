@@ -1,56 +1,36 @@
-// The map. Two stacked canvases: the picture and grid (redrawn only when
-// the camera moves) and everything live on top (redrawn when data changes).
-// Nothing animates unless an alert is on screen, so an idle map costs no CPU.
+// The map. From back to front: the game's picture, roads and grid, terrain
+// cover, alert glows, and a canvas with everything live on top. The picture,
+// the cover and the glows are moved by the graphics card; the two canvases are
+// redrawn only when the camera moves or the data changes. A quiet map therefore
+// costs next to nothing, which matters with a game running next to it.
 
 import { useEffect, useRef } from "preact/hooks";
 import { effect } from "@preact/signals";
-import { packJson, packUrl } from "../transport";
-import { convoysShown, core, crowds, enemyTeam, eraIndex, focusOn, focusRequest, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, level, prefs, selected, setPref, siteName, siteShown, siteStates, snapshot, variant, view } from "../store";
+import { packJson } from "../transport";
+import { convoysShown, core, crowds, enemyTeam, eraIndex, focusOn, focusRequest, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, level, prefs, selected, setPref, siteName, siteShown, siteStates, snapshot, variant, viewVariant } from "../store";
 import { buildingIcon, iconBitmap, iconVersion, loadIcons, SITE_ICON } from "./icons";
-import type { Level, RoadLines, Site } from "../types";
+import type { Level, RoadLines, Site, V2 } from "../types";
 import { spread, type Item } from "./spread";
 import { clearCover, coverCanvas, coverVersion, loadTerrain, requestCover, terrainReady } from "./cover";
 import { COLOR, FONT, drawChevron, drawRunwayMark, drawSite, drawSiteMarks, isMinor, label, rgba, sideColor } from "./symbols";
+import { gammaOf, loadPicture, pictureSource, placePicture, toneOf, type Picture } from "./picture";
+import { outline, type Arc, type Circle } from "./reach";
+import { placeGlows, type Glow } from "./glows";
 
 interface Camera { x: number; z: number; ppm: number }
 
-/** Map picture, toned for the map, plus smaller copies for sharp zoomed-out drawing. */
-interface Artwork { id: string; src: string; light: number; mips: (ImageBitmap | HTMLCanvasElement)[] }
-
-/** Closer than this (screen pixels per metre), every vehicle and building is drawn on its own. */
-export const DETAIL_PPM = 0.1;
-/** Symbol size close up: grows from `small` where vehicles first appear to `full` a little closer in. */
-const closeUp = (ppm: number, small: number, full: number) => Math.round(small + (full - small) * Math.min(1, Math.max(0, (ppm - DETAIL_PPM) / 0.2)));
-
-/** Gamma exponent of the map picture: 1 in the middle of the slider, i.e. the game's own picture. */
-const gammaOf = (light: number) => 1 + (0.5 - light) * 0.8;
-/** Canvas filter for the map picture: none at the default, the picture exactly as the game draws it. */
-const toneOf = (light: number) => (Math.abs(light - 0.5) < 0.01 ? "none" : `url(#ntl-map-tone) brightness(${(1 + (light - 0.5) * 0.5).toFixed(3)})`);
-
-async function loadArtwork(l: Level, light: number): Promise<Artwork | null> {
-  if (!l.image && !l.image_url) return null;
-  const image = new Image();
-  image.decoding = "async";
-  image.crossOrigin = "anonymous";
-  image.src = l.image_url ?? packUrl(`levels/${l.image}`);
-  await image.decode();
-  const mips: HTMLCanvasElement[] = [];
-  let size = image.naturalWidth;
-  let source: CanvasImageSource = image;
-  for (let i = 0; i < 3 && size >= 512; i++) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
-    const ctx = canvas.getContext("2d")!;
-    ctx.imageSmoothingQuality = "high";
-    // The game's picture as it is, unless the slider asks for darker or lighter.
-    if (i === 0) ctx.filter = toneOf(light);
-    ctx.drawImage(source, 0, 0, size, size);
-    mips.push(canvas);
-    source = canvas;
-    size = Math.floor(size / 2);
-  }
-  return { id: l.id, src: l.image_url ?? l.image ?? "", light, mips };
-}
+/**
+ * Closer than this (screen pixels per metre), every vehicle and building is drawn on its own.
+ * The whole map is at about 0.007 and one click of the mouse wheel is a factor of 1.4, so
+ * "normal" takes three clicks. Further out than 0.012 neighbouring sites would run together.
+ */
+const DETAIL_PPM = { early: 0.012, normal: 0.018, late: 0.045 };
+/** From here on there is room for the finer marks: where exactly each vehicle stands, and which ones the game shows. */
+const FINE_PPM = 0.06;
+const detailPpm = () => DETAIL_PPM[prefs.value.vehicles] ?? DETAIL_PPM.normal;
+const MAX_PPM = 1.2;
+const TURN = Math.PI * 2;
+const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Close up, a site keeps its own symbol above its vehicles, unless it is only one vehicle. */
 const hasOwnSymbol = (site: Site, total: number) =>
@@ -61,54 +41,82 @@ export function reachOf(unitId: string): number {
   return spec ? spec.eng ?? spec.ai_eng ?? spec.gun ?? 0 : 0;
 }
 
-export function MapView({ onCursor }: { onCursor?: (world: [number, number] | null) => void }) {
+/** Something drawn on the map that the pointer can rest on. A lower kind wins over a higher one. */
+const enum On { Building, Vehicle, Site, Column }
+interface Hit { on: On; x: number; y: number; reach: number; site: number; index: number }
+
+/** Roads for drawing, with a bounding box each so off-screen ones cost nothing. */
+interface Line { pts: number[]; box: [number, number, number, number] }
+interface Roads { id: string; shown: { c: [number, number, number]; w: number; lines: Line[] }[]; extra: Line[] }
+
+function boxed(pts: number[]): Line {
+  const box: Line["box"] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i + 1 < pts.length; i += 2) {
+    box[0] = Math.min(box[0], pts[i]);
+    box[1] = Math.min(box[1], pts[i + 1]);
+    box[2] = Math.max(box[2], pts[i]);
+    box[3] = Math.max(box[3], pts[i + 1]);
+  }
+  return { pts, box };
+}
+
+export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
+  const pictureRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement>(null);
+  const coverRef = useRef<HTMLDivElement>(null);
+  const glowRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const host = wrap.current!, base = baseRef.current!, live = liveRef.current!;
-    const bctx = base.getContext("2d", { alpha: false })!;
-    const lctx = live.getContext("2d")!;
-    const scratch = document.createElement("canvas");
-    const sctx = scratch.getContext("2d")!;
+    const bctx = base.getContext("2d")!, ctx = live.getContext("2d")!;
     const cam: Camera = { x: 0, z: 0, ppm: 0.004 };
     let width = 1, height = 1, dpr = 1;
-    let art: Artwork | null = null;
-    let fitted = "", loadingArt = "";
-    let baseDirty = true, liveDirty = true, frame = 0;
+    /** Window pixels per symbol pixel: the symbol size setting. Symbols are drawn as if it were 1. */
+    let unit = 1;
+    let picture: Picture | null = null;
+    let roads: Roads | null = null;
+    let fitted = "", loadingPicture = "", loadingRoads = "";
+    let baseDirty = true, liveDirty = true, frame = 0, lastFrame = 0;
+    /** A wheel zoom that is still gliding to its target, around the pointer. */
+    let zooming: { ppm: number; px: number; py: number } | null = null;
+    /** A flight to a place the user asked for. */
+    let flight: { from: Camera; to: Camera; start: number; ms: number } | null = null;
+    /** Everything drawn at the last paint that reacts to the pointer (symbol pixels). */
+    let hits: Hit[] = [];
     /** Sites merged into one symbol at the last paint: anchor site, its members and where it was drawn. */
     let clusters: { si: number; members: number[]; x: number; y: number }[] = [];
     /** Close-up layout: how far each symbol sits from its true position, so that none overlap.
      *  Ids: "u:site:slot" vehicles, "b:site:index" buildings, "s:site" the site itself. */
-    let layout = new Map<string, [number, number]>();
+    let layout = new Map<string, V2>();
     let layoutKey = "";
-    const spotOf = (id: string, p: readonly [number, number]): [number, number] => {
-      const offset = layout.get(id);
-      return [sx(p[0]) + (offset?.[0] ?? 0), sy(p[1]) + (offset?.[1] ?? 0)];
-    };
-    /** Roads for drawing, with a bounding box each so off-screen ones cost nothing. */
-    interface Line { pts: number[]; box: [number, number, number, number] }
-    let lines: { id: string; shown: { c: [number, number, number]; w: number; lines: Line[] }[]; extra: Line[] } | null = null;
-    let loadingLines = "";
 
+    // window pixels
     const sx = (wx: number) => (wx - cam.x) * cam.ppm + width / 2;
     const sy = (wz: number) => (cam.z - wz) * cam.ppm + height / 2;
-    const toWorld = (px: number, py: number): [number, number] => [(px - width / 2) / cam.ppm + cam.x, cam.z - (py - height / 2) / cam.ppm];
-
-    const saveCamera = () => {
-      const l = level.value;
-      if (!l) return;
-      try {
-        localStorage.setItem(`ntl.camera.${l.id}`, JSON.stringify([Math.round(cam.x), Math.round(cam.z), cam.ppm]));
-      } catch {
-        /* storage unavailable */
-      }
+    const toWorld = (px: number, py: number): V2 => [(px - width / 2) / cam.ppm + cam.x, cam.z - (py - height / 2) / cam.ppm];
+    // symbol pixels
+    const lx = (wx: number) => sx(wx) / unit;
+    const ly = (wz: number) => sy(wz) / unit;
+    const spotOf = (id: string, p: readonly [number, number]): V2 => {
+      const offset = layout.get(id);
+      return [lx(p[0]) + (offset?.[0] ?? 0), ly(p[1]) + (offset?.[1] ?? 0)];
     };
+
+    // ------------------------------------------------------------- camera
     let saveTimer = 0;
     const saveSoon = () => {
       clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(saveCamera, 600);
+      saveTimer = window.setTimeout(() => {
+        const l = level.value;
+        if (!l) return;
+        try {
+          localStorage.setItem(`ntl.camera.${l.id}`, JSON.stringify([Math.round(cam.x), Math.round(cam.z), cam.ppm]));
+        } catch {
+          /* storage unavailable */
+        }
+      }, 600);
     };
     const restoreCamera = (l: Level): boolean => {
       try {
@@ -137,25 +145,62 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
         cam.ppm = Math.min(width / (bx - ax + 12000), height / (bz - az + 12000));
       }
     };
+    const clampZoom = (ppm: number) => {
+      const l = level.value;
+      const span = l ? Math.max(l.bounds[2] - l.bounds[0], l.bounds[3] - l.bounds[1]) : 131072;
+      return Math.min(MAX_PPM, Math.max((Math.min(width, height) / span) * 0.8, ppm));
+    };
     const clamp = () => {
       const l = level.value;
       if (!l) return;
-      const span = Math.max(l.bounds[2] - l.bounds[0], l.bounds[3] - l.bounds[1]);
-      cam.ppm = Math.min(1.2, Math.max((Math.min(width, height) / span) * 0.8, cam.ppm));
+      cam.ppm = clampZoom(cam.ppm);
       cam.x = Math.min(l.bounds[2], Math.max(l.bounds[0], cam.x));
       cam.z = Math.min(l.bounds[3], Math.max(l.bounds[1], cam.z));
     };
+    const flyTo = (x: number, z: number, ppm: number) => {
+      zooming = null;
+      flight = { from: { ...cam }, to: { x, z, ppm: clampZoom(ppm) }, start: 0, ms: calm() ? 1 : 320 };
+      invalidate(true);
+    };
+    /** Moves the camera one frame further along; true while there is more to come. */
+    const glide = (time: number): boolean => {
+      const step = Math.min(50, Math.max(1, time - lastFrame));
+      if (flight) {
+        flight.start ||= time;
+        const t = Math.min(1, (time - flight.start) / flight.ms), eased = 1 - (1 - t) ** 3;
+        const { from, to } = flight;
+        cam.ppm = from.ppm * (to.ppm / from.ppm) ** eased;
+        cam.x = from.x + (to.x - from.x) * eased;
+        cam.z = from.z + (to.z - from.z) * eased;
+        if (t >= 1) flight = null;
+      } else if (zooming) {
+        const under = toWorld(zooming.px, zooming.py);
+        const left = Math.log(zooming.ppm / cam.ppm);
+        const there = Math.abs(left) < 0.003 || calm();
+        cam.ppm = there ? zooming.ppm : cam.ppm * Math.exp(left * (1 - Math.exp(-step / 45)));
+        const after = toWorld(zooming.px, zooming.py);
+        cam.x += under[0] - after[0];
+        cam.z += under[1] - after[1];
+        if (there) zooming = null;
+      } else {
+        return false;
+      }
+      clamp();
+      baseDirty = liveDirty = true;
+      if (!flight && !zooming) saveSoon();
+      return !!(flight || zooming);
+    };
+
     const invalidate = (all = false) => {
       if (all) baseDirty = true;
       liveDirty = true;
       if (!frame) frame = requestAnimationFrame(paint);
     };
-
     const resize = () => {
       const rect = host.getBoundingClientRect();
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(3, window.devicePixelRatio || 1);
       for (const canvas of [base, live]) {
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
@@ -163,39 +208,35 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
       invalidate(true);
     };
 
-    // ------------------------------------------------------------ drawing
+    // ------------------------------------------- picture, roads and grid
     const paintBase = () => {
       const l = level.value;
       bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      bctx.fillStyle = "#101012";
-      bctx.fillRect(0, 0, width, height);
+      bctx.clearRect(0, 0, width, height);
       if (!l) return;
       const [x0, z0, x1, z1] = l.bounds;
       const left = sx(x0), top = sy(z1), w = (x1 - x0) * cam.ppm, h = (z1 - z0) * cam.ppm;
-      if (art && art.id === l.id) {
-        const scale = w / art.mips[0].width;
-        const mip = scale < 0.3 && art.mips[2] ? art.mips[2] : scale < 0.6 && art.mips[1] ? art.mips[1] : art.mips[0];
-        bctx.imageSmoothingQuality = "high";
-        bctx.drawImage(mip, left, top, w, h);
-      } else {
-        bctx.fillStyle = "#14181a";
-        bctx.fillRect(left, top, w, h);
-      }
-      if (lines && lines.id === l.id && art && art.id === l.id) paintRoads(l, w / art.mips[0].width);
+      const shown = picture?.id === l.id ? picture : null;
+      if (shown) placePicture(shown, left, top, w, dpr);
+      const cover = coverCanvas();
+      if (cover) cover.style.transform = `translate(${left}px, ${top}px) scale(${w / cover.width}, ${h / cover.height})`;
+      if (shown && roads?.id === l.id) paintRoads(l, roads, w / shown.copies[0].width);
       if (prefs.value.layers.grid && l.grid_step) {
         const [gx, gz] = l.grid_step;
         bctx.strokeStyle = "rgba(233,236,238,0.10)";
         bctx.lineWidth = 1;
         bctx.beginPath();
-        for (let x = x0, i = 0; x <= x1 + 1; x += gx, i++) {
+        for (let x = x0; x <= x1 + 1; x += gx) {
           const px = Math.round(sx(x)) + 0.5;
-          bctx.moveTo(px, top);
-          bctx.lineTo(px, top + h);
+          if (px < 0 || px > width) continue;
+          bctx.moveTo(px, Math.max(0, top));
+          bctx.lineTo(px, Math.min(height, top + h));
         }
         for (let z = z1; z >= z0 - 1; z -= gz) {
           const py = Math.round(sy(z)) + 0.5;
-          bctx.moveTo(left, py);
-          bctx.lineTo(left + w, py);
+          if (py < 0 || py > height) continue;
+          bctx.moveTo(Math.max(0, left), py);
+          bctx.lineTo(Math.min(width, left + w), py);
         }
         bctx.stroke();
         if (gx * cam.ppm > 46) {
@@ -203,14 +244,17 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           bctx.fillStyle = "rgba(242,242,247,0.3)";
           bctx.textBaseline = "top";
           for (let x = x0, i = 0; x < x1; x += gx, i++) {
-            for (let z = z1, j = 0; z > z0; z -= gz, j++) {
-              const px = sx(x), py = sy(z);
-              if (px > -60 && px < width && py > -20 && py < height && j < 26) bctx.fillText(`${String.fromCharCode(65 + j)}${i + 1}`, px + 4, py + 3);
+            const px = sx(x);
+            if (px < -60 || px > width) continue;
+            for (let z = z1, j = 0; z > z0 && j < 26; z -= gz, j++) {
+              const py = sy(z);
+              if (py > -20 && py < height) bctx.fillText(`${String.fromCharCode(65 + j)}${i + 1}`, px + 4, py + 3);
             }
           }
         }
       }
       bctx.strokeStyle = "rgba(233,236,238,0.25)";
+      bctx.lineWidth = 1;
       bctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, w, h);
     };
 
@@ -230,56 +274,65 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
      * picture's own colour and width. Roads the picture leaves out follow as
      * thin dashed tracks.
      */
-    const paintRoads = (l: Level, scale: number) => {
-      const light = prefs.value.mapLight, tone = (v: number) => Math.round(255 * Math.min(1, (v / 255) ** gammaOf(light) * (1 + (light - 0.5) * 0.5)));
-      const metres = (l.bounds[2] - l.bounds[0]) / art!.mips[0].width;
+    const paintRoads = (l: Level, set: Roads, scale: number) => {
+      const metres = (l.bounds[2] - l.bounds[0]) / picture!.copies[0].width;
       bctx.save();
       bctx.lineJoin = "round";
       if (scale > 1.3) {
         bctx.lineCap = "round";
         bctx.globalAlpha = Math.min(1, (scale - 1.3) / 0.8);
-        for (const kind of lines!.shown) {
+        for (const kind of set.shown) {
           traceRoads(kind.lines);
-          bctx.strokeStyle = `rgb(${tone(kind.c[0])}, ${tone(kind.c[1])}, ${tone(kind.c[2])})`;
+          bctx.strokeStyle = `rgb(${kind.c.join()})`;
           // a little wider than drawn, to cover the picture's steps
           bctx.lineWidth = (kind.w + metres * 0.5) * cam.ppm;
           bctx.stroke();
         }
         bctx.globalAlpha = 1;
       }
-      if (prefs.value.layers.tracks && lines!.extra.length) {
+      if (prefs.value.layers.tracks && set.extra.length) {
         const soft = Math.min(1, Math.max(0.45, scale / 2));
-        const width = Math.min(5, Math.max(1, 26 * cam.ppm));
+        const wide = Math.min(5, Math.max(1, 26 * cam.ppm));
         bctx.lineCap = "butt";
-        traceRoads(lines!.extra);
+        traceRoads(set.extra);
         bctx.strokeStyle = `rgba(28, 24, 18, ${0.5 * soft})`;
-        bctx.lineWidth = width + 1.6;
+        bctx.lineWidth = wide + 1.6;
         bctx.stroke();
-        bctx.setLineDash([Math.max(4, width * 2.6), Math.max(2.5, width * 1.4)]);
+        bctx.setLineDash([Math.max(4, wide * 2.6), Math.max(2.5, wide * 1.4)]);
         bctx.strokeStyle = `rgba(214, 192, 148, ${0.95 * soft})`;
-        bctx.lineWidth = width;
+        bctx.lineWidth = wide;
         bctx.stroke();
         bctx.setLineDash([]);
       }
       bctx.restore();
     };
 
-    const polyline = (ctx: CanvasRenderingContext2D, flat: number[]) => {
+    // -------------------------------------------------- everything on top
+    const polyline = (flat: number[]) => {
       ctx.beginPath();
       for (let i = 0; i + 1 < flat.length; i += 2) {
-        if (i === 0) ctx.moveTo(sx(flat[i]), sy(flat[i + 1]));
-        else ctx.lineTo(sx(flat[i]), sy(flat[i + 1]));
+        if (i === 0) ctx.moveTo(lx(flat[i]), ly(flat[i + 1]));
+        else ctx.lineTo(lx(flat[i]), ly(flat[i + 1]));
       }
     };
+    /** Weapon reach per side with its outline, worked out again only when a circle changed. */
+    interface Reach { circles: (Circle & { si: number; minor: boolean })[]; arcs: Arc[][]; key: string }
+    const reach: Record<"friendly" | "enemy", Reach> = { friendly: { circles: [], arcs: [], key: "" }, enemy: { circles: [], arcs: [], key: "" } };
 
-    const paintLive = (time: number) => {
-      const ctx = lctx;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
+    const paintLive = () => {
+      unit = prefs.value.symbolScale || 1;
+      const ppm = cam.ppm / unit, w = width / unit, h = height / unit;
+      ctx.setTransform(dpr * unit, 0, 0, dpr * unit, 0, 0);
+      ctx.clearRect(0, 0, w, h);
       ctx.lineCap = "butt"; // symbols set round ends; runways and dashes need square ones
       ctx.lineJoin = "miter";
+      hits = [];
+      const glowing: Glow[] = [];
       const v = variant.value, c = core.value, l = level.value;
-      if (!v || !c || !l) return false;
+      if (!v || !c || !l) {
+        placeGlows(glowRef.current!, glowing);
+        return;
+      }
       const layers = prefs.value.layers;
       const bit = eraIndex.value;
       const enemy = enemyTeam.value;
@@ -291,7 +344,7 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
       const maybeMark = (x: number, y: number) => {
         ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+        ctx.arc(x, y, 6.5, 0, TURN);
         ctx.fillStyle = COLOR.amber;
         ctx.fill();
         ctx.fillStyle = COLOR.panel;
@@ -303,46 +356,28 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
       };
       /** The site the user is looking at: under the pointer, one of its vehicles, or selected. */
       const inFocus = (si: number) => si === hovered.value || si === selected.value || hoveredUnit.value?.site === si;
-      const onScreen = (x: number, y: number, pad = 40) => x > -pad && y > -pad && x < width + pad && y < height + pad;
-      const detail = cam.ppm > DETAIL_PPM; // individual vehicles and buildings get room of their own
+      const onScreen = (x: number, y: number, pad = 40) => x > -pad && y > -pad && x < w + pad && y < h + pad;
+      const detail = cam.ppm > detailPpm(); // individual vehicles and buildings get room of their own
       const showConvoys = convoysShown.value, enemyOnly = prefs.value.enemyOnly;
-      let animating = false;
-
-      // --- where air defences can actually see an aircraft, terrain included
-      const cover = layers.cover && terrainReady.value === l.id ? coverCanvas() : null;
-      if (cover && cover.width > 1) {
-        const [bx0, bz0, bx1, bz1] = l.bounds;
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(cover, sx(bx0), sy(bz1), (bx1 - bx0) * cam.ppm, (bz1 - bz0) * cam.ppm);
-      }
+      const ownerOf = (si: number) => states.get(si)?.owner ?? v.sites[si].team;
 
       // --- weapon reach of live air defences, merged into one envelope per side
       if (layers.rings) {
-        const groups: Record<string, { x: number; y: number; r: number; minor: boolean; si: number }[]> = { enemy: [], friendly: [] };
+        const found: Record<"friendly" | "enemy", Reach["circles"]> = { friendly: [], enemy: [] };
         v.sites.forEach((site, si) => {
           const state = states.get(si);
-          const isEnemy = (state?.owner ?? site.team) === enemy;
-          if (!siteShown(site, si)) return;
-          if (site.moves && site.cat !== "ship") return;
-          if (state?.ship?.destroyed) return;
-          let reach = 0, radar = 0;
+          if (!siteShown(site, si) || (site.moves && site.cat !== "ship") || state?.ship?.destroyed) return;
+          let far = 0, radar = 0;
           site.units.forEach((u, slot) => {
-            if (!((u.e >> bit) & 1)) return;
-            if (state?.units.get(slot)?.[0] === "destroyed") return;
-            reach = Math.max(reach, reachOf(u.u), u.tr ?? 0);
+            if (!((u.e >> bit) & 1) || state?.units.get(slot)?.[0] === "destroyed") return;
+            far = Math.max(far, reachOf(u.u), u.tr ?? 0);
             radar = Math.max(radar, c.units[u.u]?.det ?? 0);
           });
-          const here = state?.p ?? site.p;
-          const px = sx(here[0]), py = sy(here[1]);
-          if (reach > 0) {
-            const r = reach * cam.ppm;
-            if (!(px + r < 0 || py + r < 0 || px - r > width || py - r > height)) {
-              groups[isEnemy ? "enemy" : "friendly"].push({ x: px, y: py, r, minor: isMinor(site.cat), si });
-            }
-          }
+          const here = state?.p ?? site.p, isEnemy = ownerOf(si) === enemy;
+          if (far > 0) found[isEnemy ? "enemy" : "friendly"].push({ x: here[0], z: here[1], r: far, si, minor: isMinor(site.cat) });
           if (layers.radar && radar > 0 && isEnemy) {
             ctx.beginPath();
-            ctx.arc(px, py, radar * cam.ppm, 0, Math.PI * 2);
+            ctx.arc(lx(here[0]), ly(here[1]), radar * ppm, 0, TURN);
             ctx.strokeStyle = rgba(COLOR.unknown, 0.2);
             ctx.lineWidth = 1;
             ctx.setLineDash([2, 6]);
@@ -350,55 +385,53 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
             ctx.setLineDash([]);
           }
         });
-        for (const key of ["friendly", "enemy"] as const) {
-          const circles = groups[key];
+        const covered = layers.cover && terrainReady.value === l.id && !!coverCanvas();
+        for (const side of ["friendly", "enemy"] as const) {
+          const known = reach[side], circles = found[side];
+          const key = circles.map((o) => `${o.x},${o.z},${o.r}`).join(";");
+          if (key !== known.key) {
+            known.key = key;
+            known.arcs = outline(circles);
+          }
+          known.circles = circles;
           if (!circles.length) continue;
-          const color = sideColor(key === "enemy");
-          if (scratch.width !== live.width || scratch.height !== live.height) {
-            scratch.width = live.width;
-            scratch.height = live.height;
-          }
-          // Outline of the union: stroke every circle, then erase the insides.
-          sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          sctx.globalCompositeOperation = "source-over";
-          sctx.clearRect(0, 0, width, height);
-          sctx.strokeStyle = color;
-          sctx.lineWidth = 3;
-          for (const circle of circles) {
-            sctx.beginPath();
-            sctx.arc(circle.x, circle.y, circle.r, 0, Math.PI * 2);
-            sctx.stroke();
-          }
-          sctx.globalCompositeOperation = "destination-out";
-          for (const circle of circles) {
-            sctx.beginPath();
-            sctx.arc(circle.x, circle.y, Math.max(0, circle.r - 0.75), 0, Math.PI * 2);
-            sctx.fill();
-          }
-          // The covered area as one flat tint (overlaps do not add up).
-          ctx.save();
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.globalAlpha = key === "enemy" ? 0.8 : 0.4;
-          ctx.drawImage(scratch, 0, 0);
-          sctx.globalCompositeOperation = "source-over";
-          sctx.clearRect(0, 0, width, height);
-          sctx.fillStyle = color;
-          for (const circle of circles) {
-            sctx.beginPath();
-            sctx.arc(circle.x, circle.y, circle.r, 0, Math.PI * 2);
-            sctx.fill();
-          }
-          ctx.globalAlpha = key === "enemy" ? 0.09 : 0.035;
-          if (!(cover && key === "enemy")) ctx.drawImage(scratch, 0, 0);
-          ctx.restore();
-          // The site under the cursor or selected shows its own ring.
-          for (const circle of circles) {
-            if (circle.si !== selected.value && circle.si !== hovered.value) continue;
+          const color = sideColor(side === "enemy");
+          const visible = (o: Circle) => {
+            const px = lx(o.x), py = ly(o.z), r = o.r * ppm;
+            return px + r > 0 && py + r > 0 && px - r < w && py - r < h;
+          };
+          // The covered area as one flat tint (one path: overlaps do not add up). Terrain cover replaces it.
+          if (!(covered && side === "enemy")) {
             ctx.beginPath();
-            ctx.arc(circle.x, circle.y, circle.r, 0, Math.PI * 2);
+            for (const o of circles) {
+              if (!visible(o)) continue;
+              const px = lx(o.x), py = ly(o.z), r = o.r * ppm;
+              ctx.moveTo(px + r, py);
+              ctx.arc(px, py, r, 0, TURN);
+            }
+            ctx.fillStyle = rgba(color, side === "enemy" ? 0.09 : 0.035);
+            ctx.fill();
+          }
+          ctx.beginPath();
+          circles.forEach((o, i) => {
+            if (!visible(o)) return;
+            const px = lx(o.x), py = ly(o.z), r = o.r * ppm;
+            for (const [from, to] of known.arcs[i]) {
+              ctx.moveTo(px + Math.cos(from) * r, py - Math.sin(from) * r);
+              ctx.arc(px, py, r, -from, -to, true);
+            }
+          });
+          ctx.strokeStyle = rgba(color, side === "enemy" ? 0.8 : 0.4);
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          // The site under the cursor or selected shows its own ring.
+          for (const o of circles) {
+            if (o.si !== selected.value && o.si !== hovered.value) continue;
+            ctx.beginPath();
+            ctx.arc(lx(o.x), ly(o.z), o.r * ppm, 0, TURN);
             ctx.strokeStyle = rgba(color, 0.9);
             ctx.lineWidth = 1.5;
-            ctx.setLineDash(circle.minor ? [3, 4] : []);
+            ctx.setLineDash(o.minor ? [3, 4] : []);
             ctx.stroke();
             ctx.setLineDash([]);
           }
@@ -406,27 +439,29 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
       }
 
       // --- runways and ship routes
-      for (const site of v.sites) {
-        const color = sideColor((states.get(v.sites.indexOf(site))?.owner ?? site.team) === enemy);
-        for (const rw of siteShown(site) ? site.rw ?? [] : []) {
-          ctx.beginPath();
-          ctx.moveTo(sx(rw[0]), sy(rw[1]));
-          ctx.lineTo(sx(rw[2]), sy(rw[3]));
+      v.sites.forEach((site, si) => {
+        if (!site.rw?.length && !site.route) return;
+        if (!siteShown(site)) return;
+        const color = sideColor(ownerOf(si) === enemy);
+        for (const rw of site.rw ?? []) {
           if (site.cat === "airfield") {
+            ctx.beginPath();
+            ctx.moveTo(lx(rw[0]), ly(rw[1]));
+            ctx.lineTo(lx(rw[2]), ly(rw[3]));
             ctx.strokeStyle = rgba(color, 0.85);
-            ctx.lineWidth = Math.max(2, rw[4] * cam.ppm);
+            ctx.lineWidth = Math.max(2, rw[4] * ppm);
             ctx.stroke();
             continue;
           }
           // a depot's concrete pad (the game stores it like a runway): a faint footprint, close up only
-          if (rw[4] * cam.ppm < 14) continue;
+          if (rw[4] * ppm < 14) continue;
           const dx = rw[2] - rw[0], dz = rw[3] - rw[1], len = Math.hypot(dx, dz) || 1;
           const nx = (-dz / len) * (rw[4] / 2), nz = (dx / len) * (rw[4] / 2);
           ctx.beginPath();
-          ctx.moveTo(sx(rw[0] + nx), sy(rw[1] + nz));
-          ctx.lineTo(sx(rw[2] + nx), sy(rw[3] + nz));
-          ctx.lineTo(sx(rw[2] - nx), sy(rw[3] - nz));
-          ctx.lineTo(sx(rw[0] - nx), sy(rw[1] - nz));
+          ctx.moveTo(lx(rw[0] + nx), ly(rw[1] + nz));
+          ctx.lineTo(lx(rw[2] + nx), ly(rw[3] + nz));
+          ctx.lineTo(lx(rw[2] - nx), ly(rw[3] - nz));
+          ctx.lineTo(lx(rw[0] - nx), ly(rw[1] - nz));
           ctx.closePath();
           ctx.fillStyle = rgba(color, 0.1);
           ctx.fill();
@@ -436,8 +471,8 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           ctx.stroke();
           ctx.setLineDash([]);
         }
-        if (site.route && inFocus(v.sites.indexOf(site)) && siteShown(site) && site.units.some((u) => (u.e >> bit) & 1)) {
-          polyline(ctx, site.route.pts);
+        if (site.route && inFocus(si) && site.units.some((u) => (u.e >> bit) & 1)) {
+          polyline(site.route.pts);
           if (site.route.closed) ctx.closePath();
           ctx.strokeStyle = rgba(color, 0.3);
           ctx.lineWidth = 1;
@@ -445,16 +480,15 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           ctx.stroke();
           ctx.setLineDash([]);
         }
-      }
+      });
 
       // --- convoy roads ahead and uncertainty bands
       if (snap && showConvoys) {
         for (const convoy of snap.convoys) {
           if (!convoy.enemy && enemyOnly) continue;
-          const color = sideColor(convoy.enemy);
-          if (convoy.ahead.length >= 4 && (layers.routes || convoy.id === hoveredConvoy.value)) {
-            const lit = convoy.id === hoveredConvoy.value;
-            polyline(ctx, convoy.ahead);
+          const color = sideColor(convoy.enemy), lit = convoy.id === hoveredConvoy.value;
+          if (convoy.ahead.length >= 4 && (layers.routes || lit)) {
+            polyline(convoy.ahead);
             ctx.strokeStyle = rgba(color, lit ? 0.9 : convoy.state === "scheduled" ? 0.25 : 0.5);
             ctx.lineWidth = lit ? 2.25 : 1.25;
             ctx.setLineDash(lit ? [7, 4] : [2, 4]);
@@ -462,7 +496,7 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
             ctx.setLineDash([]);
           }
           if (convoy.band.length >= 4 && convoy.enemy) {
-            polyline(ctx, convoy.band);
+            polyline(convoy.band);
             ctx.strokeStyle = rgba(COLOR.amber, convoy.state === "scheduled" ? 0.2 : 0.38);
             ctx.lineWidth = 9;
             ctx.lineCap = "round";
@@ -474,62 +508,49 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
 
       // --- alerts: a column at a site, and many vehicles in one place
       if (snap) {
-        /** A slow breath, not a flash: noticeable without pulling the eye off the game. */
-        const glow = (px: number, py: number, r: number, tone: string, strong: boolean, dashed: boolean, text: string) => {
-          const pulse = 0.5 + 0.5 * Math.sin(time / (strong ? 420 : 900));
-          // big on screen = fainter, so a close-up is not drowned in colour
-          const k = Math.min(1, 70 / r);
-          const fill = ctx.createRadialGradient(px, py, 0, px, py, r * 1.6);
-          fill.addColorStop(0, rgba(tone, ((strong ? 0.34 : 0.16) + pulse * 0.12) * k));
-          fill.addColorStop(0.62, rgba(tone, (0.1 + pulse * 0.06) * k));
-          fill.addColorStop(1, rgba(tone, 0));
-          ctx.fillStyle = fill;
+        const warn = (p: V2, metres: number, amber: boolean, strong: boolean, text: string) => {
+          const px = lx(p[0]), py = ly(p[1]), r = Math.max(metres * ppm, 16), tone = amber ? COLOR.amber : COLOR.hostile;
+          if (!onScreen(px, py, r)) return;
+          glowing.push({ x: px * unit, y: py * unit, r: r * unit, tone: amber ? "amber" : "red", strong });
           ctx.beginPath();
-          ctx.arc(px, py, r * 1.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.arc(px, py, r, 0, TURN);
           ctx.strokeStyle = rgba(tone, 0.75);
           ctx.lineWidth = 1.5;
-          ctx.setLineDash(dashed ? [5, 4] : []);
+          ctx.setLineDash(strong ? [] : [5, 4]);
           ctx.stroke();
           ctx.setLineDash([]);
           label(ctx, text, px, py - r - 15, tone, 11);
         };
         for (const alert of snap.alerts) {
-          const px = sx(alert.p[0]), py = sy(alert.p[1]), r = Math.max(alert.r * cam.ppm, 16);
-          if (!onScreen(px, py, r)) continue;
-          animating = true;
           const text = alert.phase === "now" ? `${alert.count} vehicles` : `in ${Math.floor(alert.eta_s / 60)}:${String(Math.round(alert.eta_s % 60)).padStart(2, "0")}`;
-          glow(px, py, r, alert.kind === "stack" ? COLOR.amber : COLOR.hostile, alert.phase === "now", alert.phase !== "now", text);
+          warn(alert.p, alert.r, alert.kind === "stack", alert.phase === "now", text);
         }
         for (const crowd of crowds.value) {
           // a column already glowing at this site says the same
           if (snap.alerts.some((a) => a.phase === "now" && Math.hypot(a.p[0] - crowd.p[0], a.p[1] - crowd.p[1]) < crowd.r * 2)) continue;
-          const px = sx(crowd.p[0]), py = sy(crowd.p[1]), r = Math.max(crowd.r * cam.ppm, 16);
-          if (!onScreen(px, py, r)) continue;
-          animating = true;
-          glow(px, py, r, COLOR.amber, true, false, `${crowd.count} vehicles`);
+          warn(crowd.p, crowd.r, true, true, `${crowd.count} vehicles`);
         }
       }
+      placeGlows(glowRef.current!, glowing);
 
       // --- sites
       const style = prefs.value.iconStyle;
       const order = v.sites.map((_, i) => i).sort((a, b) => Number(isMinor(v.sites[b].cat)) - Number(isMinor(v.sites[a].cat)));
-      const labelZoom = cam.ppm > 0.012;
       const hoverUnit = hoveredUnit.value;
+      const sharp = dpr * unit;
       /** Draws one game symbol centred at x, y; false while it is still loading. */
       const symbol = (type: string, x: number, y: number, size: number, isEnemy: boolean, dead: boolean) => {
         if (style === "simple") return false;
-        const bitmap = iconBitmap(style, type, isEnemy, dead, size, dpr);
+        const bitmap = iconBitmap(style, type, isEnemy, dead, size, sharp);
         if (!bitmap) return false;
-        const w = bitmap.width / dpr, h = bitmap.height / dpr;
-        ctx.drawImage(bitmap, Math.round(x - w / 2), Math.round(y - h / 2), w, h);
+        // whole device pixels keep it crisp
+        const left = Math.round(x * sharp - bitmap.width / 2) / sharp, top = Math.round(y * sharp - bitmap.height / 2) / sharp;
+        ctx.drawImage(bitmap, left, top, bitmap.width / sharp, bitmap.height / sharp);
         return true;
       };
       /** A symbol moved out of a crowd stays tied to its real place. */
       const leader = (x: number, y: number, tx: number, ty: number) => {
-        if (Math.hypot(tx - x, ty - y) < 11) return;
+        if (cam.ppm < FINE_PPM || Math.hypot(tx - x, ty - y) < 11) return;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(tx, ty);
@@ -537,7 +558,7 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.arc(x, y, 1.5, 0, TURN);
         ctx.fillStyle = rgba(COLOR.ink, 0.7);
         ctx.fill();
       };
@@ -566,12 +587,12 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
         const drawable = order.filter((si) => {
           const site = v.sites[si], state = states.get(si);
           if (site.cat === "radar_pad" || !siteShown(site, si) || !state || (state.total === 0 && site.cat !== "airfield")) return false;
-          return onScreen(sx(state.p[0]), sy(state.p[1]));
+          return onScreen(lx(state.p[0]), ly(state.p[1]));
         });
         drawable.sort((a, b) => weight(b) - weight(a));
         for (const si of drawable) {
           const state = states.get(si)!;
-          const x = sx(state.p[0]), y = sy(state.p[1]);
+          const x = lx(state.p[0]), y = ly(state.p[1]);
           const near = clusters.find((cl) => Math.hypot(cl.x - x, cl.y - y) < 26);
           if (near) {
             near.members.push(si);
@@ -583,23 +604,26 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
         for (const cl of clusters) merged.set(cl.si, cl.members);
       }
       const clusterHover = hoveredCluster.value;
-      const unitSize = closeUp(cam.ppm, 17, 22), buildingSize = closeUp(cam.ppm, 21, 26), siteSize = closeUp(cam.ppm, 23, 28);
+      // Symbols are smaller where vehicles first appear and full size a little closer in.
+      const closer = Math.min(1, Math.max(0, (cam.ppm - 0.02) / 0.14));
+      const grow = (small: number, full: number) => Math.round(small + (full - small) * closer);
+      const unitSize = grow(15, 22), buildingSize = grow(18, 26), siteSize = grow(21, 28);
       if (detail) {
-        const key = `${l.id}:${v.id}:${bit}:${cam.ppm.toPrecision(5)}:${prefs.value.show.join()}:${enemyOnly ? enemy : 0}`;
+        const key = `${l.id}:${v.id}:${bit}:${ppm.toPrecision(5)}:${unitSize}:${prefs.value.show.join()}:${enemyOnly ? enemy : 0}`;
         if (key !== layoutKey) {
           layoutKey = key;
           const items: Item[] = [];
           // launchers before escorts, so a battery reads left to right
           const last = (si: number, u: string) => Number(/_aa$/.test(v.sites[si].id) || c.units[u]?.it === "spaa");
-          for (const si of [...order].sort((a, b) => a - b)) {
-            const site = v.sites[si], state = states.get(si);
-            if (site.cat === "radar_pad" || !siteShown(site, si) || !state || site.cat === "ship") continue;
+          v.sites.forEach((site, si) => {
+            const state = states.get(si);
+            if (site.cat === "radar_pad" || !siteShown(site, si) || !state || site.cat === "ship") return;
             site.units.forEach((u, slot) => (u.e >> bit) & 1 && items.push({ id: `u:${si}:${slot}`, p: u.p, r: unitSize / 2 + 0.5, weight: last(si, u.u) ? 0.9 : 1 }));
             (site.bld ?? []).forEach((b, index) => (b.e >> bit) & 1 && items.push({ id: `b:${si}:${index}`, p: b.p, r: buildingSize / 2, weight: 3 }));
             if (hasOwnSymbol(site, state.total)) items.push({ id: `s:${si}`, p: site.p, r: siteSize / 2, want: site.cat === "airfield" ? undefined : [0, -siteSize * 1.05], weight: site.cat === "airfield" ? 6 : 2 });
-          }
+          });
           items.sort((a, b) => (a.weight === 0.9 ? 1 : 0) - (b.weight === 0.9 ? 1 : 0));
-          layout = spread(items, cam.ppm);
+          layout = spread(items, ppm);
         }
       }
       for (const si of order) {
@@ -608,15 +632,15 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
         const state = states.get(si)!;
         if (state.total === 0 && site.cat !== "airfield") continue;
         const isEnemy = state.owner === enemy;
-        const px = sx(state.p[0]), py = sy(state.p[1]);
+        const px = lx(state.p[0]), py = ly(state.p[1]);
         const out = state.destroyed || state.disarmed;
         // close up, a site's vehicles can be on screen while its middle is not
-        if (!onScreen(px, py, detail ? 2500 * cam.ppm : 40)) continue;
+        if (!onScreen(px, py, detail ? 2500 * ppm + 60 : 40)) continue;
         const minor = isMinor(site.cat);
         const size = (minor ? 6.5 : 11) * (detail ? 0.85 : 1);
         let soonest: number | null = null;
-        for (const unit of state.units.values()) {
-          if (unit[0] === "destroyed" && unit[3] !== null && unit[3] > 0) soonest = soonest === null ? unit[3] : Math.min(soonest, unit[3]);
+        for (const u of state.units.values()) {
+          if (u[0] === "destroyed" && u[3] !== null && u[3] > 0) soonest = soonest === null ? u[3] : Math.min(soonest, u[3]);
         }
 
         if (detail) {
@@ -625,11 +649,12 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           (site.bld ?? []).forEach((b, index) => {
             if (!((b.e >> bit) & 1)) return;
             const [bx, by] = spotOf(`b:${si}:${index}`, b.p);
-            leader(sx(b.p[0]), sy(b.p[1]), bx, by);
+            leader(lx(b.p[0]), ly(b.p[1]), bx, by);
+            hits.push({ on: On.Building, x: bx, y: by, reach: 16, site: si, index });
             const down = state.buildings.get(index)?.[0] === "destroyed" || (state.destroyed && !state.buildings.has(index));
             if (hoverBld?.site === si && hoverBld.index === index) {
               ctx.beginPath();
-              ctx.arc(bx, by, 18, 0, Math.PI * 2);
+              ctx.arc(bx, by, 18, 0, TURN);
               ctx.strokeStyle = rgba(COLOR.ink, 0.75);
               ctx.lineWidth = 1.5;
               ctx.stroke();
@@ -645,34 +670,34 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
             // a ship is a site of one unit: its site symbol is drawn below, once
             if (!((u.e >> bit) & 1) || site.cat === "ship") return;
             const [ux, uy] = spotOf(`u:${si}:${slot}`, u.p);
-            leader(sx(u.p[0]), sy(u.p[1]), ux, uy);
-            const unit = state.units.get(slot);
-            const dead = unit?.[0] === "destroyed";
+            leader(lx(u.p[0]), ly(u.p[1]), ux, uy);
+            hits.push({ on: On.Vehicle, x: ux, y: uy, reach: 13, site: si, index: slot });
+            const known = state.units.get(slot);
+            const dead = known?.[0] === "destroyed";
             const isHover = hoverUnit?.site === si && hoverUnit.slot === slot;
             const isPicked = selected.value === si && !hasOwnSymbol(site, state.total);
             if (isHover || isPicked) {
               ctx.beginPath();
-              ctx.arc(ux, uy, 15, 0, Math.PI * 2);
+              ctx.arc(ux, uy, 15, 0, TURN);
               ctx.strokeStyle = isPicked ? COLOR.amber : rgba(COLOR.ink, 0.75);
               ctx.lineWidth = isPicked ? 2.25 : 1.5;
               ctx.stroke();
             }
-            const type = c.units[u.u]?.it ?? "tank";
-            if (!symbol(type, ux, uy, unitSize, isEnemy, dead)) {
+            if (!symbol(c.units[u.u]?.it ?? "tank", ux, uy, unitSize, isEnemy, dead)) {
               ctx.beginPath();
-              ctx.arc(ux, uy, 3.5, 0, Math.PI * 2);
+              ctx.arc(ux, uy, 3.5, 0, TURN);
               ctx.fillStyle = dead ? rgba(COLOR.panel, 0.8) : sideColor(isEnemy);
               ctx.fill();
-              ctx.strokeStyle = dead ? rgba(COLOR.dim, 0.9) : unit?.[2] ? COLOR.ink : rgba(COLOR.panel, 0.9);
+              ctx.strokeStyle = dead ? rgba(COLOR.dim, 0.9) : known?.[2] ? COLOR.ink : rgba(COLOR.panel, 0.9);
               ctx.lineWidth = 1.25;
               ctx.stroke();
             }
             if (dead) {
               cross(ux, uy, unitSize * 0.28);
-            } else if (unit?.[2] && style !== "simple") {
+            } else if (known?.[2] && style !== "simple" && cam.ppm > FINE_PPM) {
               // on the game's map right now: a small dot under the symbol
               ctx.beginPath();
-              ctx.arc(ux, uy + unitSize * 0.6, 2, 0, Math.PI * 2);
+              ctx.arc(ux, uy + unitSize * 0.6, 2, 0, TURN);
               ctx.fillStyle = COLOR.ink;
               ctx.fill();
             }
@@ -680,7 +705,8 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           });
         }
         if (!detail || hasOwnSymbol(site, state.total)) {
-          const [px, cy] = detail && site.cat !== "ship" ? spotOf(`s:${si}`, state.p) : [sx(state.p[0]), sy(state.p[1])];
+          const [px, cy] = detail && site.cat !== "ship" ? spotOf(`s:${si}`, state.p) : [lx(state.p[0]), ly(state.p[1])];
+          hits.push({ on: detail && site.cat === "ship" ? On.Vehicle : On.Site, x: px, y: cy, reach: detail && site.cat === "ship" ? 16 : 18, site: si, index: Math.max(0, site.units.findIndex((u) => (u.e >> bit) & 1)) });
           const marks = {
             enemy: isEnemy, cat: site.cat, size,
             strength: snap ? state.alive / Math.max(1, state.total) : null,
@@ -690,7 +716,7 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           if (state.ship && !state.ship.destroyed && state.ship.state !== "observed") {
             // a ship's estimated position: a dashed circle around the symbol
             ctx.beginPath();
-            ctx.arc(px, cy, 19, 0, Math.PI * 2);
+            ctx.arc(px, cy, 19, 0, TURN);
             ctx.strokeStyle = rgba(sideColor(isEnemy), 0.75);
             ctx.lineWidth = 1.5;
             ctx.setLineDash([4, 4]);
@@ -698,10 +724,6 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
             ctx.setLineDash([]);
           }
           if (!out && inFocus(si) && suspects.has(si)) maybeMark(px + 14, cy - 14);
-          if (state.captured && inFocus(si)) {
-            // taken from its original owner during the battle
-            label(ctx, isEnemy ? "taken by enemy" : "taken by you", px, cy - 30, isEnemy ? COLOR.hostile : COLOR.friendly, 10.5);
-          }
           if (site.cat === "airfield" && style !== "simple" && site.rw?.length) {
             const longest = site.rw.reduce((a, b) => (Math.hypot(b[2] - b[0], b[3] - b[1]) > Math.hypot(a[2] - a[0], a[3] - a[1]) ? b : a));
             drawRunwayMark(ctx, px, cy, Math.atan2(-(longest[3] - longest[1]), longest[2] - longest[0]), isEnemy, out);
@@ -716,366 +738,291 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           const group = merged.get(si);
           if (group && group.length > 1) {
             // more sites under this symbol: zoom in (or click) to split them
-            const text = `+${group.length - 1}`;
+            const text = `+${group.length - 1}`, lit = clusterHover?.includes(si);
             ctx.font = `700 10px ${FONT}`;
-            const w = ctx.measureText(text).width + 8;
+            const wide = ctx.measureText(text).width + 8;
             ctx.beginPath();
-            ctx.roundRect(px + 6, cy + 5, w, 14, 7);
-            ctx.fillStyle = clusterHover?.includes(si) ? COLOR.ink : rgba(COLOR.panel, 0.92);
+            ctx.roundRect(px + 6, cy + 5, wide, 14, 7);
+            ctx.fillStyle = lit ? COLOR.ink : rgba(COLOR.panel, 0.92);
             ctx.fill();
             ctx.strokeStyle = rgba(COLOR.ink, 0.6);
             ctx.lineWidth = 1;
             ctx.stroke();
-            ctx.fillStyle = clusterHover?.includes(si) ? COLOR.panel : COLOR.ink;
+            ctx.fillStyle = lit ? COLOR.panel : COLOR.ink;
             ctx.textAlign = "left";
             ctx.textBaseline = "middle";
             ctx.fillText(text, px + 10, cy + 12.5);
           }
         }
-        const below = py + (style !== "simple" ? 16 : size + 4);
-        const named = (layers.labels || si === selected.value) && labelZoom && !minor && !detail;
-        if (named) {
+        // What there is to say about the site: under its symbol, or above it where its vehicles are below.
+        const lines: [string, string][] = [];
+        if ((layers.labels || si === selected.value) && cam.ppm > 0.012 && !minor) {
           const status = state.destroyed ? (site.cat === "ship" ? " · sunk" : " · destroyed") : state.disarmed ? " · weapons destroyed" : "";
-          label(ctx, `${siteName(site)}${status}`, px, below, out ? rgba(COLOR.hostile, 0.95) : rgba(COLOR.ink, 0.85), 11);
+          lines.push([`${siteName(site)}${status}`, out ? rgba(COLOR.hostile, 0.95) : rgba(COLOR.ink, 0.9)]);
         }
-        if (state.repairIn !== null && state.repairIn > 0) soonest = state.repairIn;
-        if (soonest !== null && inFocus(si)) {
+        if (inFocus(si)) {
+          // taken from its original owner during the battle
+          if (state.captured) lines.push([isEnemy ? "taken by enemy" : "taken by you", isEnemy ? COLOR.hostile : COLOR.friendly]);
           // a destroyed unit here comes back on a timer
-          label(ctx, `${state.repairIn ? "repaired" : "back"} in ${Math.floor(soonest / 60)}:${String(Math.round(soonest % 60)).padStart(2, "0")}`, px, below + (named ? 14 : 0), COLOR.amber, 10.5);
+          const back = state.repairIn !== null && state.repairIn > 0 ? state.repairIn : soonest;
+          if (back !== null) lines.push([`${state.repairIn ? "repaired" : "back"} in ${Math.floor(back / 60)}:${String(Math.round(back % 60)).padStart(2, "0")}`, COLOR.amber]);
+        }
+        if (lines.length) {
+          const above = detail && site.cat !== "ship";
+          const [tx, ty] = above ? spotOf(hasOwnSymbol(site, state.total) ? `s:${si}` : `u:${si}:${site.units.findIndex((u) => (u.e >> bit) & 1)}`, state.p) : [px, py];
+          lines.forEach(([text, color], i) => label(ctx, text, tx, above ? ty - siteSize / 2 - 4 - (lines.length - i) * 13 : ty + (style !== "simple" ? 16 : size + 4) + i * 14, color, 11));
         }
       }
+      if (!snap) return;
 
       // --- live contacts
-      if (snap) {
-        let aimNumber = 0;
-        for (const contact of snap.contacts) {
-          const px = sx(contact.p[0]), py = sy(contact.p[1]);
-          if (contact.kind === "aim" || contact.kind === "poi") {
-            // The player's own marks. Aiming points look like the point of interest,
-            // in the game's yellow and numbered in the order the game lists them.
-            const aim = contact.kind === "aim", tint = aim ? COLOR.aim : COLOR.poi;
-            if (aim) aimNumber += 1;
-            if (!aim && snap.player) {
-              ctx.beginPath();
-              ctx.moveTo(sx(snap.player.p[0]), sy(snap.player.p[1]));
-              ctx.lineTo(px, py);
-              ctx.strokeStyle = rgba(tint, 0.55);
-              ctx.lineWidth = 1.25;
-              ctx.setLineDash([3, 5]);
-              ctx.stroke();
-              ctx.setLineDash([]);
-            }
-            if (!onScreen(px, py)) continue;
-            const rings: [number, number, number][] = [[19, 5, 0.28], [19, 2.25, 1]];
-            if (!aim) rings.push([8, 2, 1]);
-            for (const [radius, width, alpha] of rings) {
-              ctx.beginPath();
-              ctx.arc(px, py, radius, 0, Math.PI * 2);
-              ctx.strokeStyle = rgba(tint, alpha);
-              ctx.lineWidth = width;
-              ctx.stroke();
-            }
+      let aimNumber = 0;
+      for (const contact of snap.contacts) {
+        const px = lx(contact.p[0]), py = ly(contact.p[1]);
+        if (contact.kind === "aim" || contact.kind === "poi") {
+          // The player's own marks. Aiming points look like the point of interest,
+          // in the game's yellow and numbered in the order the game lists them.
+          const aim = contact.kind === "aim", tint = aim ? COLOR.aim : COLOR.poi;
+          if (aim) aimNumber += 1;
+          if (!aim && snap.player) {
             ctx.beginPath();
-            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-              ctx.moveTo(px + dx * (aim ? 15 : 12), py + dy * (aim ? 15 : 12));
-              ctx.lineTo(px + dx * 27, py + dy * 27);
-            }
-            ctx.strokeStyle = tint;
-            ctx.lineWidth = 2.25;
+            ctx.moveTo(lx(snap.player.p[0]), ly(snap.player.p[1]));
+            ctx.lineTo(px, py);
+            ctx.strokeStyle = rgba(tint, 0.55);
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([3, 5]);
             ctx.stroke();
-            if (aim) {
-              // the number rides on the ring, so the target under it stays visible
-              ctx.beginPath();
-              ctx.arc(px + 15, py - 15, 8.5, 0, Math.PI * 2);
-              ctx.fillStyle = tint;
-              ctx.fill();
-              ctx.strokeStyle = rgba(COLOR.panel, 0.9);
-              ctx.lineWidth = 1.5;
-              ctx.stroke();
-              ctx.font = `700 11px ${FONT}`;
-              ctx.textAlign = "center";
-              ctx.textBaseline = "middle";
-              ctx.fillStyle = "#1c1c1e";
-              ctx.fillText(String(aimNumber), px + 15, py - 14.5);
-            }
-            if (snap.player) label(ctx, `${(Math.hypot(contact.p[0] - snap.player.p[0], contact.p[1] - snap.player.p[1]) / 1000).toFixed(1)} km`, px, py + 31, tint, 12);
-            continue;
+            ctx.setLineDash([]);
           }
-          if (contact.kind === "air" && !layers.aircraft) continue;
-          if (contact.kind === "ground" && !showConvoys) continue;
-          if (contact.aff !== "enemy" && enemyOnly) continue;
           if (!onScreen(px, py)) continue;
-          const color = contact.aff === "enemy" ? COLOR.hostile : contact.aff === "ally" ? COLOR.friendly : COLOR.unknown;
-          if (contact.kind === "air") {
-            const angle = Math.atan2(contact.dir[0], contact.dir[1]);
-            ctx.save();
-            ctx.translate(px, py);
-            ctx.rotate(angle);
+          const rings: [number, number, number][] = [[19, 5, 0.28], [19, 2.25, 1]];
+          if (!aim) rings.push([8, 2, 1]);
+          for (const [radius, line, alpha] of rings) {
             ctx.beginPath();
-            ctx.moveTo(0, -6);
-            ctx.lineTo(4.5, 5);
-            ctx.lineTo(0, 2.5);
-            ctx.lineTo(-4.5, 5);
-            ctx.closePath();
-            ctx.fillStyle = color;
-            ctx.fill();
-            ctx.restore();
-          } else if (contact.kind === "ground") {
-            ctx.fillStyle = color;
-            ctx.fillRect(px - 2.5, py - 2.5, 5, 5);
-          } else {
-            ctx.beginPath();
-            ctx.arc(px, py, 5, 0, Math.PI * 2);
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.5;
+            ctx.arc(px, py, radius, 0, TURN);
+            ctx.strokeStyle = rgba(tint, alpha);
+            ctx.lineWidth = line;
             ctx.stroke();
           }
-        }
-        for (const convoy of showConvoys ? snap.convoys : []) {
-          if (!convoy.enemy && enemyOnly) continue;
-          const px = sx(convoy.p[0]), py = sy(convoy.p[1]);
-          if (!onScreen(px, py)) continue;
-          const color = sideColor(convoy.enemy);
-          const angle = Math.atan2(convoy.dir[0], convoy.dir[1]);
-          const isHover = convoy.id === hoveredConvoy.value;
-          if (isHover) {
-            ctx.beginPath();
-            ctx.arc(px, py, 15, 0, Math.PI * 2);
-            ctx.strokeStyle = rgba(COLOR.ink, 0.75);
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          }
-          drawChevron(ctx, px, py, angle, 9, color, convoy.state === "observed" ? "solid" : convoy.state === "predicted" ? "hollow" : "ghost");
-          if (isHover) {
-            const what = `${convoy.n} ${convoy.kind === "armor" ? "armoured vehicles" : convoy.kind === "supply" ? "supply trucks" : "vehicles"}`;
-            const how = convoy.state === "observed" ? "" : convoy.state === "predicted" ? ` · estimated, unseen ${Math.round((convoy.unseen_s ?? 0) / 60)} min` : " · expected";
-            label(ctx, `${convoy.enemy ? "Enemy" : "Friendly"} column · ${what}${how}`, px + 20, py - 14, convoy.state === "observed" ? COLOR.ink : COLOR.amber, 11, "left");
-            const dest = convoy.to !== null ? v.sites[convoy.to] : null;
-            if (dest) {
-              const eta = convoy.eta_s !== null ? ` in ${Math.floor(convoy.eta_s / 60)}:${String(Math.round(convoy.eta_s % 60)).padStart(2, "0")}` : "";
-              label(ctx, `to ${siteName(dest)}${eta}`, px + 20, py + 1, rgba(COLOR.ink, 0.8), 10.5, "left");
-            }
-          }
-        }
-        if (snap.player) {
-          const p = snap.player, px = sx(p.p[0]), py = sy(p.p[1]);
-          const angle = Math.atan2(p.dir[0], p.dir[1]);
           ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(px + Math.sin(angle) * 10000 * cam.ppm, py - Math.cos(angle) * 10000 * cam.ppm);
-          ctx.strokeStyle = rgba(COLOR.ink, 0.5);
-          ctx.lineWidth = 1;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            ctx.moveTo(px + dx * (aim ? 15 : 12), py + dy * (aim ? 15 : 12));
+            ctx.lineTo(px + dx * 27, py + dy * 27);
+          }
+          ctx.strokeStyle = tint;
+          ctx.lineWidth = 2.25;
           ctx.stroke();
+          if (aim) {
+            // the number rides on the ring, so the target under it stays visible
+            ctx.beginPath();
+            ctx.arc(px + 15, py - 15, 8.5, 0, TURN);
+            ctx.fillStyle = tint;
+            ctx.fill();
+            ctx.strokeStyle = rgba(COLOR.panel, 0.9);
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.font = `700 11px ${FONT}`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#1c1c1e";
+            ctx.fillText(String(aimNumber), px + 15, py - 14.5);
+          }
+          if (snap.player) label(ctx, `${(Math.hypot(contact.p[0] - snap.player.p[0], contact.p[1] - snap.player.p[1]) / 1000).toFixed(1)} km`, px, py + 31, tint, 12);
+          continue;
+        }
+        if (contact.kind === "air" && !layers.aircraft) continue;
+        if (contact.kind === "ground" && !showConvoys) continue;
+        // the game's marks for depots and strongpoints: this map has better symbols for them
+        if (contact.kind === "zone" && !snap.unknown_map) continue;
+        if (contact.aff !== "enemy" && enemyOnly) continue;
+        if (!onScreen(px, py)) continue;
+        const color = contact.aff === "enemy" ? COLOR.hostile : contact.aff === "ally" ? COLOR.friendly : COLOR.unknown;
+        if (contact.kind === "air") {
           ctx.save();
           ctx.translate(px, py);
-          ctx.rotate(angle);
+          ctx.rotate(Math.atan2(contact.dir[0], contact.dir[1]));
           ctx.beginPath();
-          ctx.moveTo(0, -9);
-          ctx.lineTo(7, 7);
-          ctx.lineTo(0, 3);
-          ctx.lineTo(-7, 7);
+          ctx.moveTo(0, -6);
+          ctx.lineTo(4.5, 5);
+          ctx.lineTo(0, 2.5);
+          ctx.lineTo(-4.5, 5);
           ctx.closePath();
-          ctx.fillStyle = COLOR.ink;
+          ctx.fillStyle = color;
           ctx.fill();
-          ctx.strokeStyle = COLOR.panel;
+          ctx.restore();
+        } else if (contact.kind === "ground") {
+          ctx.fillStyle = color;
+          ctx.fillRect(px - 2.5, py - 2.5, 5, 5);
+        } else {
+          ctx.beginPath();
+          ctx.arc(px, py, 5, 0, TURN);
+          ctx.strokeStyle = color;
           ctx.lineWidth = 1.5;
           ctx.stroke();
-          ctx.restore();
-          label(ctx, "You", px + 12, py - 6, COLOR.ink, 11.5, "left");
         }
       }
-
-      return animating;
+      for (const convoy of showConvoys ? snap.convoys : []) {
+        if (!convoy.enemy && enemyOnly) continue;
+        const px = lx(convoy.p[0]), py = ly(convoy.p[1]);
+        if (!onScreen(px, py)) continue;
+        hits.push({ on: On.Column, x: px, y: py, reach: 14, site: -1, index: convoy.id });
+        const isHover = convoy.id === hoveredConvoy.value;
+        if (isHover) {
+          ctx.beginPath();
+          ctx.arc(px, py, 15, 0, TURN);
+          ctx.strokeStyle = rgba(COLOR.ink, 0.75);
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        drawChevron(ctx, px, py, Math.atan2(convoy.dir[0], convoy.dir[1]), 9, sideColor(convoy.enemy), convoy.state === "observed" ? "solid" : convoy.state === "predicted" ? "hollow" : "ghost");
+        if (isHover) {
+          const what = `${convoy.n} ${convoy.kind === "armor" ? "armoured vehicles" : convoy.kind === "supply" ? "supply trucks" : "vehicles"}`;
+          const how = convoy.state === "observed" ? "" : convoy.state === "predicted" ? ` · estimated, unseen ${Math.round((convoy.unseen_s ?? 0) / 60)} min` : " · expected";
+          label(ctx, `${convoy.enemy ? "Enemy" : "Friendly"} column · ${what}${how}`, px + 20, py - 14, convoy.state === "observed" ? COLOR.ink : COLOR.amber, 11, "left");
+          const dest = convoy.to !== null ? v.sites[convoy.to] : null;
+          if (dest) {
+            const eta = convoy.eta_s !== null ? ` in ${Math.floor(convoy.eta_s / 60)}:${String(Math.round(convoy.eta_s % 60)).padStart(2, "0")}` : "";
+            label(ctx, `to ${siteName(dest)}${eta}`, px + 20, py + 1, rgba(COLOR.ink, 0.8), 10.5, "left");
+          }
+        }
+      }
+      if (snap.player) {
+        const p = snap.player, px = lx(p.p[0]), py = ly(p.p[1]);
+        const angle = Math.atan2(p.dir[0], p.dir[1]);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.sin(angle) * 10000 * ppm, py - Math.cos(angle) * 10000 * ppm);
+        ctx.strokeStyle = rgba(COLOR.ink, 0.5);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(0, -9);
+        ctx.lineTo(7, 7);
+        ctx.lineTo(0, 3);
+        ctx.lineTo(-7, 7);
+        ctx.closePath();
+        ctx.fillStyle = COLOR.ink;
+        ctx.fill();
+        ctx.strokeStyle = COLOR.panel;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+        label(ctx, "You", px + 12, py - 6, COLOR.ink, 11.5, "left");
+      }
     };
 
     const paint = (time: number) => {
       frame = 0;
+      const more = glide(time);
+      lastFrame = time;
       if (baseDirty) {
         baseDirty = false;
         paintBase();
       }
       if (liveDirty) {
         liveDirty = false;
-        if (paintLive(time)) {
-          // alerts breathe at a modest frame rate
-          setTimeout(() => invalidate(), 50);
-        }
+        paintLive();
       }
+      if (more) invalidate(true);
     };
 
     // -------------------------------------------------------- interaction
-    /** A single vehicle under the pointer; only at close zoom. */
-    const unitAt = (px: number, py: number): { site: number; slot: number } | null => {
-      const v = variant.value;
-      if (!v || cam.ppm <= DETAIL_PPM) return null;
-      const bit = eraIndex.value;
-      let best: { site: number; slot: number } | null = null, bestD = 16;
-      const states = siteStates.value;
-      v.sites.forEach((site, si) => {
-        if (site.cat === "radar_pad" || !siteShown(site, si)) return;
-        site.units.forEach((u, slot) => {
-          if (!((u.e >> bit) & 1)) return;
-          const state = states.get(si);
-          const ship = site.cat === "ship";
-          const [x, y] = ship && state ? [sx(state.p[0]), sy(state.p[1])] : spotOf(`u:${si}:${slot}`, u.p);
-          const d = Math.hypot(x - px, y - py);
-          if (d < bestD && (ship || d < 13)) {
-            bestD = d;
-            best = { site: si, slot };
-          }
-        });
-      });
-      return best;
-    };
-    /** A depot building under the pointer; only at close zoom. */
-    const buildingAt = (px: number, py: number): { site: number; index: number } | null => {
-      const v = variant.value;
-      if (!v || cam.ppm <= DETAIL_PPM) return null;
-      const bit = eraIndex.value;
-      let best: { site: number; index: number } | null = null, bestD = 16;
-      v.sites.forEach((site: Site, si) => {
-        if (!siteShown(site, si)) return;
-        (site.bld ?? []).forEach((b, index) => {
-          if (!((b.e >> bit) & 1)) return;
-          const [x, y] = spotOf(`b:${si}:${index}`, b.p);
-          const d = Math.hypot(x - px, y - py);
-          if (d < bestD) {
-            bestD = d;
-            best = { site: si, index };
-          }
-        });
-      });
-      return best;
-    };
-    const convoyAt = (px: number, py: number): number | null => {
-      const snap = isLive.value ? snapshot.value : null;
-      if (!snap || !convoysShown.value) return null;
-      let best: number | null = null, bestD = 14;
-      for (const convoy of snap.convoys) {
-        if (!convoy.enemy && prefs.value.enemyOnly) continue;
-        const d = Math.hypot(sx(convoy.p[0]) - px, sy(convoy.p[1]) - py);
-        if (d < bestD) {
-          bestD = d;
-          best = convoy.id;
-        }
+    /** What the pointer rests on, from what was drawn last. */
+    const hitAt = (px: number, py: number): Hit | null => {
+      const x = px / unit, y = py / unit;
+      let best: Hit | null = null, bestD = 0;
+      for (const hit of hits) {
+        const d = Math.hypot(hit.x - x, hit.y - y);
+        if (d >= hit.reach || (best && (hit.on > best.on || (hit.on === best.on && d >= bestD)))) continue;
+        best = hit;
+        bestD = d;
       }
       return best;
     };
-    const siteAt = (px: number, py: number): number | null => {
-      const v = variant.value;
-      if (!v) return null;
-      if (cam.ppm <= DETAIL_PPM) {
-        // zoomed out: only the symbols actually drawn (one per merged group)
-        let best: number | null = null, bestD = 18;
-        for (const cl of clusters) {
-          const d = Math.hypot(cl.x - px, cl.y - py);
-          if (d < bestD) {
-            bestD = d;
-            best = cl.si;
-          }
-        }
-        return best;
-      }
-      const states = siteStates.value;
-      let best: number | null = null, bestD = 18;
-      v.sites.forEach((site: Site, si) => {
-        if (site.cat === "radar_pad" || !siteShown(site)) return;
-        if ((states.get(si)?.total ?? 0) === 0 && site.cat !== "airfield") return;
-        if (!hasOwnSymbol(site, states.get(si)?.total ?? 0)) return;
-        const state = states.get(si);
-        const [x, y] = site.cat === "ship" && state ? [sx(state.p[0]), sy(state.p[1])] : spotOf(`s:${si}`, site.p);
-        const d = Math.hypot(x - px, y - py);
-        if (d < bestD) {
-          bestD = d;
-          best = si;
-        }
-      });
-      return best;
-    };
+    const groupOf = (hit: Hit | null) => (hit?.on === On.Site ? clusters.find((cl) => cl.si === hit.site && cl.members.length > 1) : undefined);
 
-    const clearHover = () => {
-      if (hovered.value !== null) hovered.value = null;
-      if (hoveredUnit.value) hoveredUnit.value = null;
-      if (hoveredBuilding.value) hoveredBuilding.value = null;
-      if (hoveredCluster.value) hoveredCluster.value = null;
-      if (hoveredConvoy.value !== null) hoveredConvoy.value = null;
-      hoverAt.value = null;
+    const showHover = (hit: Hit | null, at: { x: number; y: number } | null) => {
+      const building = hit?.on === On.Building ? { site: hit.site, index: hit.index } : null;
+      const vehicle = hit?.on === On.Vehicle ? { site: hit.site, slot: hit.index } : null;
+      const group = groupOf(hit)?.members ?? null;
+      const site = hit?.on === On.Site && !group ? hit.site : null;
+      const column = hit?.on === On.Column ? hit.index : null;
+      if (column !== hoveredConvoy.value) hoveredConvoy.value = column;
+      if (building?.site !== hoveredBuilding.value?.site || building?.index !== hoveredBuilding.value?.index) hoveredBuilding.value = building;
+      if (vehicle?.site !== hoveredUnit.value?.site || vehicle?.slot !== hoveredUnit.value?.slot) hoveredUnit.value = vehicle;
+      if (String(group) !== String(hoveredCluster.value)) hoveredCluster.value = group;
+      if (site !== hovered.value) hovered.value = site;
+      if (hit || hoverAt.value) hoverAt.value = hit ? at : null;
     };
+    const clearHover = () => showHover(null, null);
+
     let drag: { x: number; y: number; moved: boolean } | null = null;
-    const point = (e: PointerEvent | WheelEvent): [number, number] => {
+    const point = (e: MouseEvent): V2 => {
       const rect = host.getBoundingClientRect();
       return [e.clientX - rect.left, e.clientY - rect.top];
     };
     const down = (e: PointerEvent) => {
-      const [px, py] = point(e);
       if (e.button !== 0) return;
+      const [px, py] = point(e);
       host.setPointerCapture(e.pointerId);
       drag = { x: px, y: py, moved: false };
     };
     const move = (e: PointerEvent) => {
       const [px, py] = point(e);
       onCursor?.(toWorld(px, py));
-      if (drag) {
-        const dx = px - drag.x, dy = py - drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-        if (drag.moved) clearHover();
-        if (drag.moved && prefs.value.follow) setPref({ follow: false }); // moving the map yourself ends "follow me"
-        cam.x -= dx / cam.ppm;
-        cam.z += dy / cam.ppm;
-        drag.x = px;
-        drag.y = py;
-        clamp();
-        invalidate(true);
-        saveSoon();
+      if (!drag) {
+        const hit = hitAt(px, py);
+        showHover(hit, { x: e.clientX, y: e.clientY });
+        host.style.cursor = hit ? "pointer" : "grab";
         return;
       }
-      // nearest kind of thing first: a building, a vehicle, a site, then a column
-      const building = buildingAt(px, py);
-      const unit = building ? null : unitAt(px, py);
-      const site = building || unit ? null : siteAt(px, py);
-      const group = site !== null ? clusters.find((cl) => cl.si === site && cl.members.length > 1)?.members ?? null : null;
-      const convoy = building || unit || site !== null ? null : convoyAt(px, py);
-      if (convoy !== hoveredConvoy.value) hoveredConvoy.value = convoy;
-      if (building?.site !== hoveredBuilding.value?.site || building?.index !== hoveredBuilding.value?.index) hoveredBuilding.value = building;
-      if (unit?.site !== hoveredUnit.value?.site || unit?.slot !== hoveredUnit.value?.slot) hoveredUnit.value = unit;
-      if (String(group) !== String(hoveredCluster.value)) hoveredCluster.value = group;
-      const single = group ? null : site;
-      if (single !== hovered.value) hovered.value = single;
-      const any = building || unit || site !== null || convoy !== null;
-      hoverAt.value = any ? { x: e.clientX, y: e.clientY } : null;
-      host.style.cursor = any ? "pointer" : "grab";
+      const dx = px - drag.x, dy = py - drag.y;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
+      drag.moved = true;
+      clearHover();
+      if (prefs.value.follow) setPref({ follow: false }); // moving the map yourself ends "follow me"
+      zooming = flight = null;
+      cam.x -= dx / cam.ppm;
+      cam.z += dy / cam.ppm;
+      drag.x = px;
+      drag.y = py;
+      clamp();
+      invalidate(true);
+      saveSoon();
     };
     const up = (e: PointerEvent) => {
-      const [px, py] = point(e);
       if (drag && !drag.moved) {
-        const building = buildingAt(px, py);
-        const unit = building ? null : unitAt(px, py);
-        const site = building?.site ?? unit?.site ?? siteAt(px, py);
-        const group = cam.ppm <= DETAIL_PPM ? clusters.find((cl) => cl.si === site && cl.members.length > 1) : undefined;
+        const hit = hitAt(...point(e));
+        const group = groupOf(hit);
         if (group) {
           // a merged symbol: zoom in until its sites come apart
           const states = siteStates.value;
           const pts = group.members.map((si) => states.get(si)?.p ?? variant.value!.sites[si].p);
-          const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-          focusOn([cx, cz], Math.min(DETAIL_PPM * 1.05, cam.ppm * 3));
+          focusOn([pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length], detailPpm() * 1.15);
         } else {
-          selected.value = site;
+          selected.value = hit && hit.on !== On.Column ? hit.site : null;
         }
       }
       drag = null;
     };
+    /** Double click: straight to the vehicles at this spot. */
+    const twice = (e: MouseEvent) => {
+      const [x, z] = toWorld(...point(e));
+      flyTo(x, z, Math.max(cam.ppm * 2, detailPpm() * 2));
+    };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const [px, py] = point(e);
-      const before = toWorld(px, py);
-      cam.ppm *= Math.exp(-e.deltaY * 0.0015);
-      clamp();
-      const after = toWorld(px, py);
-      cam.x += before[0] - after[0];
-      cam.z += before[1] - after[1];
-      clamp();
+      const turned = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+      // a mouse wheel clicks in big steps; a touchpad glides in small ones, smaller still when pinching
+      const speed = e.ctrlKey && Math.abs(turned) < 50 ? 0.012 : Math.abs(turned) >= 50 ? 0.0034 : 0.003;
+      const step = Math.exp(-Math.max(-250, Math.min(250, turned)) * speed);
+      flight = null;
+      zooming = { ppm: clampZoom((zooming?.ppm ?? cam.ppm) * step), px, py };
       invalidate(true);
-      saveSoon();
     };
     const leave = () => {
       onCursor?.(null);
@@ -1087,6 +1034,7 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
     host.addEventListener("pointermove", move);
     host.addEventListener("pointerup", up);
     host.addEventListener("pointerleave", leave);
+    host.addEventListener("dblclick", twice);
     host.addEventListener("wheel", wheel, { passive: false });
     host.addEventListener("contextmenu", noMenu);
     const observer = new ResizeObserver(resize);
@@ -1096,64 +1044,65 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
 
     const stops = [
       effect(() => {
-        const l = level.value;
+        // another map or side layout: where to look, its roads and its picture
+        const l = level.value, layoutId = viewVariant.value;
         variant.value;
-        if (l && fitted !== `${l.id}:${view.value.variant}`) {
-          fitted = `${l.id}:${view.value.variant}`;
+        if (!l) return;
+        if (fitted !== `${l.id}:${layoutId}`) {
+          fitted = `${l.id}:${layoutId}`;
+          zooming = flight = null;
           if (!restoreCamera(l)) fit(l);
           clamp();
         }
-        if (l?.lines && lines?.id !== l.id && loadingLines !== l.id) {
-          loadingLines = l.id;
+        if (l.lines && roads?.id !== l.id && loadingRoads !== l.id) {
+          loadingRoads = l.id;
           packJson<RoadLines>(`levels/${l.lines}`)
             .then((data) => {
-              const boxed = (pts: number[]): Line => {
-                const box: Line["box"] = [Infinity, Infinity, -Infinity, -Infinity];
-                for (let i = 0; i + 1 < pts.length; i += 2) {
-                  box[0] = Math.min(box[0], pts[i]);
-                  box[1] = Math.min(box[1], pts[i + 1]);
-                  box[2] = Math.max(box[2], pts[i]);
-                  box[3] = Math.max(box[3], pts[i + 1]);
-                }
-                return { pts, box };
-              };
               if (level.value?.id !== l.id) return;
-              lines = { id: l.id, shown: data.shown.map((kind) => ({ c: kind.c, w: kind.w, lines: kind.l.map(boxed) })), extra: data.extra.map(boxed) };
+              roads = { id: l.id, shown: data.shown.map((kind) => ({ c: kind.c, w: kind.w, lines: kind.l.map(boxed) })), extra: data.extra.map(boxed) };
               invalidate(true);
             })
-            .catch(() => (loadingLines = ""));
+            .catch(() => (loadingRoads = ""));
         }
-        const light = prefs.value.mapLight;
-        if (l && (art?.id !== l.id || art.src !== (l.image_url ?? l.image ?? "") || art.light !== light) && loadingArt !== `${l.id}:${l.image_url ?? l.image}:${light}`) {
-          {
-            loadingArt = `${l.id}:${l.image_url ?? l.image}:${light}`;
-            if (art?.id !== l.id) art = null;
-            loadArtwork(l, light).then((a) => {
-              if (level.value?.id === l.id) {
-                art = a;
-                invalidate(true);
-              }
-            }).catch(() => {});
+        const wanted = `${l.id}:${pictureSource(l)}`;
+        if (loadingPicture !== wanted) {
+          loadingPicture = wanted;
+          if (picture?.id !== l.id) {
+            picture = null;
+            pictureRef.current!.replaceChildren();
           }
+          loadPicture(l)
+            .then((loaded) => {
+              if (!loaded || loadingPicture !== wanted) return;
+              picture = loaded;
+              pictureRef.current!.replaceChildren(...loaded.copies);
+              invalidate(true);
+            })
+            .catch(() => (loadingPicture = ""));
         }
+        invalidate(true);
+      }),
+      effect(() => {
+        prefs.value;
         invalidate(true);
       }),
       effect(() => {
         snapshot.value; siteStates.value; selected.value; hovered.value; eraIndex.value; enemyTeam.value;
+        iconVersion.value; hoveredUnit.value; hoveredBuilding.value; hoveredCluster.value; hoveredConvoy.value;
         invalidate();
       }),
       effect(() => {
-        prefs.value.layers; prefs.value.show; prefs.value.enemyOnly;
+        coverVersion.value;
+        const canvas = coverCanvas(), box = coverRef.current!;
+        if (canvas && canvas.parentElement !== box) box.replaceChildren(canvas);
+        box.hidden = !prefs.value.layers.cover || terrainReady.value !== level.value?.id;
         invalidate(true);
-      }),
-      effect(() => {
-        coverVersion.value; iconVersion.value; hoveredUnit.value; hoveredBuilding.value; hoveredCluster.value; hoveredConvoy.value; prefs.value.iconStyle;
-        invalidate();
       }),
       effect(() => {
         // "Follow me": keep the player in the middle of the map.
         const s = snapshot.value;
         if (!prefs.value.follow || !isLive.value || !s?.player) return;
+        flight = null;
         cam.x = s.player.p[0];
         cam.z = s.player.p[1];
         clamp();
@@ -1176,12 +1125,12 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
         v.sites.forEach((site, si) => {
           const state = states.get(si);
           if ((state?.owner ?? site.team) !== enemy || (site.moves && site.cat !== "ship") || state?.ship?.destroyed) return;
-          let reach = 0;
+          let far = 0;
           site.units.forEach((u, slot) => {
-            if (((u.e >> bit) & 1) && state?.units.get(slot)?.[0] !== "destroyed") reach = Math.max(reach, reachOf(u.u), u.tr ?? 0);
+            if (((u.e >> bit) & 1) && state?.units.get(slot)?.[0] !== "destroyed") far = Math.max(far, reachOf(u.u), u.tr ?? 0);
           });
           const here = state?.p ?? site.p;
-          if (reach > 0) sites.push({ x: here[0], z: here[1], reach });
+          if (far > 0) sites.push({ x: here[0], z: here[1], reach: far });
         });
         const liveAlt = isLive.value ? snapshot.value?.player?.alt_m : null;
         const follow = p.coverLive && liveAlt != null;
@@ -1189,12 +1138,7 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
       }),
       effect(() => {
         const request = focusRequest.value;
-        if (!request) return;
-        cam.x = request.p[0];
-        cam.z = request.p[1];
-        if (request.zoom) cam.ppm = Math.max(cam.ppm, request.zoom);
-        clamp();
-        invalidate(true);
+        if (request) flyTo(request.p[0], request.p[1], Math.max(cam.ppm, request.zoom ?? 0));
       }),
     ];
     return () => {
@@ -1204,13 +1148,14 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
       host.removeEventListener("pointermove", move);
       host.removeEventListener("pointerup", up);
       host.removeEventListener("pointerleave", leave);
+      host.removeEventListener("dblclick", twice);
       host.removeEventListener("wheel", wheel);
       host.removeEventListener("contextmenu", noMenu);
       if (frame) cancelAnimationFrame(frame);
     };
   }, []);
 
-  const gamma = gammaOf(prefs.value.mapLight).toFixed(3);
+  const light = prefs.value.mapLight, gamma = gammaOf(light).toFixed(3);
   return (
     <div class="map" ref={wrap}>
       <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1222,7 +1167,12 @@ export function MapView({ onCursor }: { onCursor?: (world: [number, number] | nu
           </feComponentTransfer>
         </filter>
       </svg>
-      <canvas ref={baseRef} />
+      <div class="map-ground" style={{ filter: toneOf(light) }}>
+        <div class="map-picture" ref={pictureRef} />
+        <canvas ref={baseRef} />
+      </div>
+      <div class="map-cover" ref={coverRef} />
+      <div class="map-glows" ref={glowRef} />
       <canvas ref={liveRef} />
     </div>
   );

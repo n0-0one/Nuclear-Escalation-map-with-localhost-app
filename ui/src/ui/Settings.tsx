@@ -1,9 +1,10 @@
 import { APP_VERSION, changelogOpen } from "./Changelog";
 import { signal } from "@preact/signals";
 import { command, isDesktop, shell } from "../transport";
-import { applySettings, core, manifest, prefs, setPref, snapshot, view } from "../store";
+import { applySettings, core, manifest, prefs, setPref, settings, snapshot, view } from "../store";
 import { settingsOpen } from "./Bar";
-import { Icon } from "./shared";
+import { Icon, Slider, Stepper } from "./shared";
+import { askUninstall } from "./Uninstall";
 import { appUpdate, checkForUpdate, updateMessage } from "./updates";
 
 const message = signal("");
@@ -11,13 +12,54 @@ const diagText = signal<string | null>(null);
 interface AppInfo { version: string; pack_source: string; portable?: boolean; program_folder?: string; data_folder?: string }
 const appInfo = signal<AppInfo | null>(null);
 
-function Slider(props: { label: string; value: number; min: number; max: number; step: number; unit: string; onChange: (n: number) => void }) {
+const percent = (n: number) => `${Math.round(n * 100)}%`;
+
+/** Sizes, and how soon single vehicles appear. */
+function ViewSettings() {
+  const p = prefs.value;
+  const choices: [typeof p.vehicles, string][] = [["early", "Sooner"], ["normal", "Normal"], ["late", "Later"]];
   return (
-    <label class="field">
-      <span>{props.label}</span>
-      <input type="range" min={props.min} max={props.max} step={props.step} value={props.value} onChange={(e) => props.onChange(Number((e.target as HTMLInputElement).value))} />
-      <output>{props.value} {props.unit}</output>
-    </label>
+    <>
+      <h3>Size</h3>
+      <div class="group">
+        <div class="row-info">
+          <span>
+            <b>Whole app</b>
+            <small>{isDesktop ? "Also Ctrl and + or −; Ctrl 0 for normal size" : "In a browser: Ctrl and + or −"}</small>
+          </span>
+          {isDesktop && <Stepper value={p.uiScale} min={0.7} max={2} step={0.1} show={percent} onChange={(n) => setPref({ uiScale: n })} />}
+        </div>
+        <Slider label="Symbols on the map" value={p.symbolScale} min={0.7} max={2} step={0.05} show={percent} onChange={(n) => setPref({ symbolScale: n })} />
+        <div class="row-info">
+          <span>
+            <b>Single vehicles appear</b>
+            <small>While zooming in. Double-click the map to go straight there.</small>
+          </span>
+          <div class="seg inline">
+            {choices.map(([id, text]) => <button key={id} class={p.vehicles === id ? "on" : ""} onClick={() => setPref({ vehicles: id })}>{text}</button>)}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** What the engine warns about. */
+function StrikeSettings() {
+  const s = settings.value, c = core.value;
+  if (!s || !c) return null;
+  const yields = [...new Set(c.nukes.map((n) => n.yield_kt))].map((kt) => `${kt} kt`).join(", ");
+  return (
+    <>
+      <h3>Strike alerts</h3>
+      <div class="group">
+        <Slider label="Blast radius to plan with" value={s.strike_radius_m} min={300} max={5000} step={100} show={(n) => `${n} m`} onChange={(n) => applySettings({ strike_radius_m: n })} />
+        <Slider label="Smallest group worth showing" value={s.strike_min_units} min={3} max={30} step={1} show={(n) => `${n} units`} onChange={(n) => applySettings({ strike_min_units: n })} />
+        <Slider label="Warn before a convoy arrives" value={s.alert_lead_s} min={30} max={300} step={10} show={(n) => `${n} s`} onChange={(n) => applySettings({ alert_lead_s: n })} />
+        <Toggle label="Sound" hint="A soft tone when a convoy reaches an enemy site" on={prefs.value.sound} onClick={() => setPref({ sound: !prefs.value.sound })} />
+      </div>
+      <p class="hint">The game files give each bomb's yield ({yields}) but not its blast radius, so set the radius you see in game.</p>
+    </>
   );
 }
 
@@ -68,7 +110,6 @@ export function SettingsDialog() {
   if (!settingsOpen.value) return null;
   const s = snapshot.value, c = core.value, m = manifest.value, v = view.value;
   if (!s || !c) return null;
-  const settings = s.settings;
   if (isDesktop && !appInfo.value) shell<AppInfo>("app_info").then((info) => (appInfo.value = info)).catch(() => {});
   const close = () => {
     settingsOpen.value = false;
@@ -84,7 +125,7 @@ export function SettingsDialog() {
       message.value = String((e as Error).message ?? e);
     }
   };
-  const yields = [...new Set(c.nukes.map((n) => n.yield_kt))].map((kt) => `${kt} kt`).join(", ");
+  const swapped = settings.value?.colors_swapped ?? false;
   return (
     <div class="scrim" onClick={(e) => e.target === e.currentTarget && close()}>
       <div class="dialog material" role="dialog" aria-label="Settings">
@@ -93,18 +134,12 @@ export function SettingsDialog() {
           <button class="tool plain" onClick={close} aria-label="Close">{Icon.close}</button>
         </header>
         <div class="dialog-body">
-          <h3>Strike alerts</h3>
-          <div class="group">
-            <Slider label="Blast radius to plan with" value={settings.strike_radius_m} min={300} max={5000} step={100} unit="m" onChange={(n) => applySettings({ strike_radius_m: n })} />
-            <Slider label="Smallest group worth showing" value={settings.strike_min_units} min={3} max={30} step={1} unit="units" onChange={(n) => applySettings({ strike_min_units: n })} />
-            <Slider label="Warn before a convoy arrives" value={settings.alert_lead_s} min={30} max={300} step={10} unit="s" onChange={(n) => applySettings({ alert_lead_s: n })} />
-            <Toggle label="Sound" hint="A soft tone when a convoy reaches an enemy site" on={prefs.value.sound} onClick={() => setPref({ sound: !prefs.value.sound })} />
-          </div>
-          <p class="hint">The game files give each bomb's yield ({yields}) but not its blast radius, so set the radius you see in game.</p>
+          <ViewSettings />
+          <StrikeSettings />
 
           <h3>Game</h3>
           <div class="group">
-            <Toggle label="Swapped team colours" hint="Turn on if your game shows enemies in blue and friends in red" on={settings.colors_swapped} onClick={() => applySettings({ colors_swapped: !settings.colors_swapped })} />
+            <Toggle label="Swapped team colours" hint="Turn on if your game shows enemies in blue and friends in red" on={swapped} onClick={() => applySettings({ colors_swapped: !swapped })} />
           </div>
           <div class="buttons">
             {s.recording ? (
@@ -193,6 +228,21 @@ export function SettingsDialog() {
                   ? "Portable copy: everything this app uses lives in its own folder. Move or delete the folder and that is all."
                   : "Want everything in one folder? Use the portable version instead of the installer."}
               </p>
+            </>
+          )}
+
+          {isDesktop && (
+            <>
+              <h3>Remove the app</h3>
+              <div class="group">
+                <div class="row-info">
+                  <span>
+                    <b>Uninstall</b>
+                    <small>Shows everything that will be deleted before anything happens.</small>
+                  </span>
+                  <button class="danger" onClick={() => (close(), askUninstall())}>Uninstall…</button>
+                </div>
+              </div>
             </>
           )}
 

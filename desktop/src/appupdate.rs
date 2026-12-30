@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::PathBuf;
 
-const REPO: &str = "n0-0one/Nuclear-Escalation-map-with-localhost-app-V2";
+const OWNER: &str = "n0-0one";
+const REPO: &str = "Nuclear-Escalation-map-with-localhost-app";
 const INSTALLER: &str = "Nuclear-Thunder-Live-Setup.exe";
 const PORTABLE: &str = "Nuclear-Thunder-Live-Portable.zip";
 const SUMS: &str = "SHA256SUMS.txt";
@@ -81,6 +82,19 @@ fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
+/// Only this project's own release files are accepted:
+/// `https://github.com/<owner>/<repository>/releases/download/<tag>/<name>`.
+/// The repository part may differ from [`REPO`], because after a rename GitHub
+/// redirects the question and answers with the new name. The owner may not.
+fn is_own_release_file(url: &str, name: &str) -> bool {
+    let Some(rest) = url.strip_prefix(&format!("https://github.com/{OWNER}/")) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    matches!(parts[..], [repository, "releases", "download", tag, file]
+        if file == name && !tag.is_empty() && !repository.is_empty() && repository != "..")
+}
+
 struct Release {
     tag: String,
     page: String,
@@ -92,7 +106,7 @@ struct Release {
 fn latest(agent: &ureq::Agent) -> Result<Release, String> {
     let body = get(
         agent,
-        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+        &format!("https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"),
         2 * 1024 * 1024,
     )?;
     let value: serde_json::Value = serde_json::from_slice(&body)
@@ -107,12 +121,10 @@ fn latest(agent: &ureq::Agent) -> Result<Release, String> {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_string();
-    // Only accept downloads from this project's own release files.
-    let prefix = format!("https://github.com/{REPO}/releases/download/");
     let asset = |name: &str| {
         value.get("assets")?.as_array()?.iter().find_map(|asset| {
             let url = asset.get("browser_download_url")?.as_str()?;
-            (asset.get("name")?.as_str()? == name && url.starts_with(&prefix))
+            (asset.get("name")?.as_str()? == name && is_own_release_file(url, name))
                 .then(|| url.to_string())
         })
     };
@@ -140,6 +152,11 @@ pub fn check() -> Result<Check, String> {
         portable: is_portable(),
         page: release.page,
     })
+}
+
+/// Where the updater puts the installers it downloads.
+pub fn download_dir() -> PathBuf {
+    std::env::temp_dir().join("nuclear-thunder-live-update")
 }
 
 /// Opens a folder or a github.com page with the system's default handler.
@@ -178,8 +195,9 @@ fn verified(agent: &ureq::Agent, sums: &str, name: &str, url: &str) -> Result<Ve
     Ok(bytes)
 }
 
-/// Removes what the last portable update left behind.
+/// Removes what the last update left behind.
 pub fn cleanup_previous() {
+    let _ = std::fs::remove_dir_all(download_dir());
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -296,7 +314,7 @@ pub fn install() -> Result<(String, bool), String> {
         return Err("This release has no installer yet. Try again in a few minutes.".into());
     };
     let bytes = verified(&agent, &sums, INSTALLER, &installer_url)?;
-    let dir = std::env::temp_dir().join("nuclear-thunder-live-update");
+    let dir = download_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path: PathBuf = dir.join(format!(
         "Nuclear-Thunder-Live-Setup-{}.exe",
@@ -323,5 +341,28 @@ mod tests {
         assert!(version("v2.10.0") > version("v2.9.3"));
         assert_eq!(version("2.1"), Some((2, 1, 0)));
         assert_eq!(version("beta"), None);
+    }
+
+    #[test]
+    fn downloads_come_from_this_owner_even_after_a_rename() {
+        let ok = |repository: &str| {
+            is_own_release_file(
+                &format!("https://github.com/n0-0one/{repository}/releases/download/v3.0.0/{INSTALLER}"),
+                INSTALLER,
+            )
+        };
+        assert!(ok(REPO));
+        assert!(ok("Nuclear-Escalation-map-with-localhost-app-V2"));
+        for url in [
+            "https://github.com/someone/Nuclear-Escalation-map-with-localhost-app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
+            "https://github.com/n0-0one-x/app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
+            "https://github.com.example.org/n0-0one/app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
+            "http://github.com/n0-0one/app/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
+            "https://github.com/n0-0one/app/releases/download/v3.0.0/Other.exe",
+            "https://github.com/n0-0one/app/releases/download/v3.0.0/x/Nuclear-Thunder-Live-Setup.exe",
+            "https://github.com/n0-0one/../someone/releases/download/v3.0.0/Nuclear-Thunder-Live-Setup.exe",
+        ] {
+            assert!(!is_own_release_file(url, INSTALLER), "{url}");
+        }
     }
 }

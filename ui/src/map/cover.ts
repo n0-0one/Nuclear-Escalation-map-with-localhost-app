@@ -18,6 +18,19 @@ let ground: Float32Array | null = null;
 let requestId = 0;
 let lastKey = "";
 let pendingAltitude = 0;
+/** The worker is calculating; `waiting` is the newest request made meanwhile (older ones are dropped). */
+let busy = false;
+let waiting: object | null = null;
+/** Results older than this belong to another map or were switched off. */
+let validFrom = 0;
+function compute(request: object) {
+  if (busy) {
+    waiting = request;
+    return;
+  }
+  busy = true;
+  ensureWorker().postMessage(request);
+}
 
 export const coverCanvas = () => canvas;
 
@@ -35,7 +48,14 @@ function ensureWorker(): Worker {
   worker = new Worker(new URL("./cover.worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent) => {
     const message = event.data;
-    if (message.type !== "cover" || message.id !== requestId) return;
+    if (message.type !== "cover") return;
+    busy = false;
+    if (waiting) {
+      const next = waiting;
+      waiting = null;
+      compute(next);
+    }
+    if (message.id < validFrom) return;
     canvas ??= document.createElement("canvas");
     canvas.width = canvas.height = message.size;
     const ctx = canvas.getContext("2d")!;
@@ -64,6 +84,7 @@ export async function loadTerrain(level: Level): Promise<void> {
   ground = null;
   terrainReady.value = null;
   lastKey = "";
+  validFrom = requestId + 1;
   const t = level.terrain;
   const response = await fetch(packUrl(`levels/${t.image}`));
   // Heights are packed into the red and green channels; they must not be colour-managed.
@@ -111,11 +132,13 @@ export function requestCover(level: Level, sites: CoverSite[], altitude: number,
   if (key === lastKey) return;
   lastKey = key;
   pendingAltitude = altitude;
-  ensureWorker().postMessage({ type: "compute", id: ++requestId, emitters, altitude, aboveGround });
+  compute({ type: "compute", id: ++requestId, emitters, altitude, aboveGround });
 }
 
 export function clearCover() {
   lastKey = "";
+  validFrom = requestId + 1;
+  waiting = null;
   if (canvas) {
     canvas.getContext("2d")!.clearRect(0, 0, canvas.width, canvas.height);
     coverVersion.value++;

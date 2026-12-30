@@ -2,13 +2,14 @@ import { signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { MapView } from "./map/MapView";
 import { level, loadError, notice, noticeRestart, prefs, snapshot } from "./store";
-import { shell } from "./transport";
+import { isDesktop, shell } from "./transport";
 import { Bar, openPopover, ThreatChip } from "./ui/Bar";
 import { startUpdateChecks } from "./ui/updates";
 import { FILTERS, pickFilter, selected, setPref } from "./store";
 import { SettingsDialog } from "./ui/Settings";
 import { announceUpdate, Changelog } from "./ui/Changelog";
 import { HoverCard, Sidebar } from "./ui/Sidebar";
+import { UninstallDialog } from "./ui/Uninstall";
 
 const cursor = signal<[number, number] | null>(null);
 
@@ -52,13 +53,20 @@ function useAlertTone() {
   }, []);
 }
 
-/** Keys: F follow me, Esc close, 1-9 filters, 0 all, E enemy only, P side panel. */
+/** Keys: F follow me, Esc close, 1-9 filters, 0 all, E enemy only, P side panel, Ctrl + and − size. */
 function useShortcuts() {
   useEffect(() => {
     startUpdateChecks();
     announceUpdate();
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
+      if (isDesktop && event.ctrlKey && !event.altKey && /^[-+=0_]$/.test(event.key)) {
+        // Ctrl and + or − resize the whole app, as in a browser
+        const step = event.key === "0" ? 0 : event.key === "-" || event.key === "_" ? -0.1 : 0.1;
+        setPref({ uiScale: step ? Math.min(2, Math.max(0.7, Math.round((prefs.value.uiScale + step) * 10) / 10)) : 1 });
+        event.preventDefault();
+        return;
+      }
       if (target.closest("input, textarea, select") || event.altKey || event.ctrlKey || event.metaKey) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
@@ -77,11 +85,28 @@ function useShortcuts() {
   }, []);
 }
 
+/** Grid square and distance under the pointer. */
+function Readout() {
+  const position = cursor.value;
+  const player = snapshot.value?.player;
+  const square = position && gridRef(position);
+  return (
+    <div class="readout material">
+      {position && (square || player) ? (
+        <>
+          {square && <b>{square}</b>}
+          {player && <span>{(Math.hypot(position[0] - player.p[0], position[1] - player.p[1]) / 1000).toFixed(1)} km from you</span>}
+        </>
+      ) : (
+        <span>Drag to move · scroll or double-click to zoom · point at anything for details</span>
+      )}
+    </div>
+  );
+}
+
 export function App() {
   useAlertTone();
   useShortcuts();
-  const position = cursor.value;
-  const player = snapshot.value?.player;
   return (
     <div class="app" onPointerDownCapture={(e) => !(e.target as HTMLElement).closest(".anchor") && openPopover.value && (openPopover.value = null)}>
       <MapView onCursor={(world) => (cursor.value = world)} />
@@ -89,16 +114,7 @@ export function App() {
       <ThreatChip />
       <Sidebar />
       <HoverCard />
-      <div class="readout material">
-        {position && (gridRef(position) || player) ? (
-          <>
-            {gridRef(position) && <b>{gridRef(position)}</b>}
-            {player && <span>{(Math.hypot(position[0] - player.p[0], position[1] - player.p[1]) / 1000).toFixed(1)} km from you</span>}
-          </>
-        ) : (
-          <span>Drag to move · scroll to zoom · point at anything for details</span>
-        )}
-      </div>
+      <Readout />
       {loadError.value && <div class="banner error material">{loadError.value}</div>}
       {!loadError.value && notice.value && (
         <div class="banner material">
@@ -109,6 +125,7 @@ export function App() {
       )}
       <SettingsDialog />
       <Changelog />
+      <UninstallDialog />
     </div>
   );
 }

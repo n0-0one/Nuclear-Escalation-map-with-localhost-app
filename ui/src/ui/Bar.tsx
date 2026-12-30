@@ -2,13 +2,13 @@
 // show, and the few global buttons.
 
 import { signal } from "@preact/signals";
-import { applySettings, core, FILTERS, isLive, pickFilter, prefs, setPref, snapshot, toggleLayer, view, level } from "../store";
+import { applySettings, core, FILTERS, isLive, pickFilter, prefs, setPref, settings, snapshot, toggleLayer, view, level } from "../store";
 import { coverStats, terrainReady } from "../map/cover";
 import { crowds, focusOn, variant, siteName } from "../store";
 import { km } from "./format";
 import { appUpdate, installUpdate } from "./updates";
 import { br, clock } from "./format";
-import { Icon, TEAM_NAME } from "./shared";
+import { Icon, Range, TEAM_NAME } from "./shared";
 
 export const openPopover = signal<"battle" | "layers" | null>(null);
 export const settingsOpen = signal(false);
@@ -27,7 +27,7 @@ function Row(props: { on: boolean; onClick: () => void; children: any; note?: st
 function BattlePopover() {
   const c = core.value!, s = snapshot.value, v = view.value;
   const live = isLive.value && !s?.unknown_map;
-  const m = s?.settings;
+  const m = settings.value;
   const battle = s?.battle;
   // In a battle these override detection; otherwise they are just what the map shows.
   const setLevel = (id: string | null) => (live ? applySettings({ manual_level: id }) : id && setPref({ level: id }));
@@ -153,7 +153,7 @@ function LayersPopover() {
       <h4>Map picture</h4>
       <label class="light-row">
         <span>Darker</span>
-        <input type="range" min={0} max={1} step={0.05} value={p.mapLight} title="The middle is the game's own map picture" onChange={(e) => setPref({ mapLight: Number((e.target as HTMLInputElement).value) })} />
+        <Range min={0} max={1} step={0.05} value={p.mapLight} title="The middle is the game's own map picture" onChange={(n) => setPref({ mapLight: n })} />
         <span>Lighter</span>
         {Math.abs(p.mapLight - 0.5) > 0.01 && <button class="mini" onClick={() => setPref({ mapLight: 0.5 })}>As in game</button>}
       </label>
@@ -178,7 +178,7 @@ function LayersPopover() {
             <div class="cover-alt">{Math.round(liveAlt!)} m above sea level</div>
           ) : (
             <>
-              <input type="range" min={50} max={12000} step={50} value={p.coverAlt} onInput={(e) => setPref({ coverAlt: Number((e.target as HTMLInputElement).value) })} />
+              <Range min={50} max={12000} step={50} value={p.coverAlt} onChange={(n) => setPref({ coverAlt: n })} />
               <div class="seg small">
                 <span class="cover-alt">{p.coverAlt} m</span>
                 <button class={p.coverAgl ? "" : "on"} onClick={() => setPref({ coverAgl: false })}>above sea</button>

@@ -25,7 +25,7 @@ It reads what the game itself reports while you play and turns it into a plannin
 
 ## Install
 
-1. Open the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app-V2/releases/latest).
+1. Open the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest).
 2. Download **Nuclear-Thunder-Live-Setup.exe** and run it. (Or download the portable ZIP, unpack it anywhere and run `Nuclear-Thunder-Live.exe`.)
 3. Start War Thunder. The app connects by itself.
 

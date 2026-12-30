@@ -81,37 +81,45 @@ export function iconUri(style: IconStyle, type: string, enemy: boolean, dead = f
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(painted)}`;
 }
 
-const bitmaps = new Map<string, HTMLCanvasElement | "loading" | "failed">();
+/** Loaded artwork; a symbol of any size is then painted from it on the spot. */
+const artwork = new Map<string, HTMLImageElement | "loading" | "failed">();
+const bitmaps = new Map<string, HTMLCanvasElement>();
 
 /**
- * A ready-to-draw bitmap of a symbol about `size` CSS pixels across, or null
- * while it is still being prepared (the map redraws once it is ready).
+ * A ready-to-draw bitmap of a symbol about `size` pixels across, or null
+ * while its artwork is still loading (the map redraws once it is there).
  */
 export function iconBitmap(style: Exclude<IconStyle, "simple">, type: string, enemy: boolean, dead: boolean, size: number, dpr: number): HTMLCanvasElement | null {
-  const key = `${style}|${type}|${enemy}|${dead}|${size}|${dpr}`;
+  const what = `${style}|${type}|${enemy}|${dead}`;
+  const key = `${what}|${size}|${dpr}`;
   const cached = bitmaps.get(key);
-  if (cached instanceof HTMLCanvasElement) return cached;
-  if (cached) return null;
-  const uri = iconUri(style, type, enemy, dead);
-  if (!uri) return null;
-  bitmaps.set(key, "loading");
-  const image = new Image();
-  image.onload = () => {
-    // Keep the symbol's own proportions inside a size x size box.
-    // An SVG without width and height reports 0 x 0: treat it as a size x size square,
-    // not as 1 x 1 (which blew it up to size² pixels).
-    const nw = image.naturalWidth || 0, nh = image.naturalHeight || 0;
-    const scale = (size * dpr) / (Math.max(nw, nh) || size);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round((nw || size) * scale));
-    canvas.height = Math.max(1, Math.round((nh || size) * scale));
-    const ctx = canvas.getContext("2d")!;
-    ctx.imageSmoothingEnabled = style !== "wt"; // pixel-art symbols stay crisp
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    bitmaps.set(key, canvas);
-    iconVersion.value++;
-  };
-  image.onerror = () => bitmaps.set(key, "failed");
-  image.src = uri;
-  return null;
+  if (cached) return cached;
+  const image = artwork.get(what);
+  if (!image) {
+    const uri = iconUri(style, type, enemy, dead);
+    if (!uri) return null;
+    artwork.set(what, "loading");
+    const fresh = new Image();
+    fresh.onload = () => {
+      artwork.set(what, fresh);
+      iconVersion.value++;
+    };
+    fresh.onerror = () => artwork.set(what, "failed");
+    fresh.src = uri;
+    return null;
+  }
+  if (typeof image === "string") return null;
+  // Keep the symbol's own proportions inside a size x size box. An SVG without
+  // width and height reports 0 x 0: treat it as a square.
+  const nw = image.naturalWidth || size, nh = image.naturalHeight || size;
+  const scale = (size * dpr) / Math.max(nw, nh);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(nw * scale));
+  canvas.height = Math.max(1, Math.round(nh * scale));
+  const ctx = canvas.getContext("2d")!;
+  ctx.imageSmoothingEnabled = style !== "wt"; // pixel-art symbols stay crisp
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  if (bitmaps.size > 1500) bitmaps.clear(); // many sizes were tried: start over
+  bitmaps.set(key, canvas);
+  return canvas;
 }

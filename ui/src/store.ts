@@ -1,7 +1,7 @@
 // App state. Signals keep rendering cheap: only what changed re-renders.
 
 import { computed, effect, signal } from "@preact/signals";
-import { command, packJson, subscribe } from "./transport";
+import { command, isDesktop, packJson, shell, subscribe } from "./transport";
 import type { Core, Level, Manifest, Settings, ShipView, Site, Snapshot, Status, Proof, Variant } from "./types";
 
 export const core = signal<Core | null>(null);
@@ -46,6 +46,10 @@ interface Prefs {
   coverLive: boolean; coverAlt: number; coverAgl: boolean;
   /** How light the map picture is: 0 darker, 0.5 the game's own picture, 1 lighter. */
   mapLight: number;
+  /** Size of the whole interface (desktop app) and of the symbols on the map; 1 is normal. */
+  uiScale: number; symbolScale: number;
+  /** How soon every vehicle is drawn on its own while zooming in. */
+  vehicles: "early" | "normal" | "late";
   /** Version of these preferences, to move older saved ones to new defaults. */
   v: number;
 }
@@ -54,7 +58,8 @@ const defaults: Prefs = {
   // Names and convoy roads show on hover; the two layers keep them on all the time.
   layers: { cover: false, rings: true, radar: false, routes: false, grid: true, labels: false, aircraft: true, tracks: true },
   show: [], enemyOnly: false,
-  sound: true, rail: true, iconStyle: "nato", follow: false, coverLive: true, coverAlt: 500, coverAgl: false, mapLight: 0.5, v: 2,
+  sound: true, rail: true, iconStyle: "nato", follow: false, coverLive: true, coverAlt: 500, coverAgl: false, mapLight: 0.5,
+  uiScale: 1, symbolScale: 1, vehicles: "normal", v: 2,
 };
 function readPrefs(): Prefs {
   try {
@@ -71,13 +76,25 @@ function readPrefs(): Prefs {
   }
 }
 export const prefs = signal<Prefs>(readPrefs());
-effect(() => {
+const savePrefs = () => {
   try {
-    localStorage.setItem("ntl.prefs", JSON.stringify(prefs.value));
+    localStorage.setItem("ntl.prefs", JSON.stringify(prefs.peek()));
   } catch {
     /* storage unavailable: preferences just do not persist */
   }
+};
+let saveTimer = 0;
+prefs.subscribe(() => {
+  // not on every step of a slider
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(savePrefs, 250);
 });
+window.addEventListener("pagehide", savePrefs);
+if (isDesktop) {
+  // The desktop window zooms as a whole, map included, so everything stays sharp.
+  const scale = computed(() => prefs.value.uiScale);
+  effect(() => void shell("set_scale", { scale: scale.value }).catch(() => {}));
+}
 export const setPref = (patch: Partial<Prefs>) => (prefs.value = { ...prefs.value, ...patch });
 export const toggleLayer = (key: string) => setPref({ layers: { ...prefs.value.layers, [key]: !prefs.value.layers[key] } });
 
@@ -174,6 +191,9 @@ export const variant = computed<Variant | null>(() => {
   if (!l) return null;
   return l.variants.find((v) => v.id === view.value.variant) ?? l.variants[0] ?? null;
 });
+/** The two parts of `view` that decide what is loaded; unlike `view` they do not change with every snapshot. */
+export const viewLevel = computed(() => view.value.level);
+export const viewVariant = computed(() => view.value.variant);
 export const eraIndex = computed(() => Math.max(0, core.value?.eras.findIndex((e) => e.id === view.value.era) ?? 0));
 
 export interface SiteState {
@@ -274,11 +294,35 @@ export function siteName(site: Site): string {
   return number ? `${base} ${number}` : base;
 }
 
-export async function applySettings(patch: Partial<Settings>) {
-  const current = snapshot.value?.settings;
-  if (!current) return;
-  await command("set_settings", { ...current, ...patch });
+/** Settings changed here that the engine has not confirmed yet. */
+const pending = signal<Partial<Settings>>({});
+/** The settings to show: changes appear at once, even while the engine is busy. */
+export const settings = computed<Settings | null>(() => {
+  const known = snapshot.value?.settings;
+  return known ? { ...known, ...pending.value } : null;
+});
+let sendTimer = 0;
+/** What was sent, and the last snapshot seen when the engine took it. */
+let sent: { patch: Partial<Settings>; seq: number } | null = null;
+/** Changes a setting. The engine is told once per burst, so a slider does not flood it. */
+export function applySettings(patch: Partial<Settings>) {
+  pending.value = { ...pending.peek(), ...patch };
+  clearTimeout(sendTimer);
+  sendTimer = window.setTimeout(() => {
+    const next = settings.peek(), patch = pending.peek();
+    if (!next) return;
+    command("set_settings", next)
+      .then(() => (sent = { patch, seq: snapshot.peek()?.seq ?? 0 }))
+      .catch(() => (pending.value = {}));
+  }, 120);
 }
+snapshot.subscribe((s) => {
+  // One snapshot may still be on its way from before the change; the one after it has it.
+  if (!sent || !s || s.seq < sent.seq + 2) return;
+  const { patch } = sent;
+  sent = null;
+  pending.value = Object.fromEntries(Object.entries(pending.peek()).filter(([key, value]) => patch[key as keyof Settings] !== value));
+});
 
 let started = false;
 export function start() {

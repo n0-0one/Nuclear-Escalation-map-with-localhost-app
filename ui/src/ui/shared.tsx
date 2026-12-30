@@ -6,6 +6,42 @@ export { buildingIcon };
 import { core, eraIndex, prefs, siteStates, variant } from "../store";
 import type { Convoy, Site, UnitSpec } from "../types";
 
+interface RangeProps { value: number; min: number; max: number; step: number; title?: string; onChange: (n: number) => void }
+/** A slider that reports every step while it is dragged. */
+export function Range({ value, min, max, step, title, onChange }: RangeProps) {
+  return (
+    <input
+      type="range" min={min} max={max} step={step} value={value} title={title}
+      style={{ "--done": `${((value - min) / (max - min)) * 100}%` }}
+      onInput={(e) => onChange(Number((e.target as HTMLInputElement).value))}
+    />
+  );
+}
+/** A labelled slider. The number next to it follows the thumb. */
+export function Slider({ label, hint, show, ...range }: RangeProps & { label: string; hint?: string; show: (n: number) => string }) {
+  return (
+    <label class="field">
+      <span>
+        {label}
+        {hint && <small>{hint}</small>}
+      </span>
+      <Range {...range} />
+      <output>{show(range.value)}</output>
+    </label>
+  );
+}
+/** Smaller and bigger buttons, for a value whose change moves the control itself. */
+export function Stepper({ value, min, max, step, show, onChange }: RangeProps & { show: (n: number) => string }) {
+  const to = (n: number) => onChange(Math.min(max, Math.max(min, Math.round(n / step) * step)));
+  return (
+    <div class="stepper">
+      <button onClick={() => to(value - step)} disabled={value <= min + 1e-6} aria-label="Smaller">−</button>
+      <output>{show(value)}</output>
+      <button onClick={() => to(value + step)} disabled={value >= max - 1e-6} aria-label="Bigger">+</button>
+    </div>
+  );
+}
+
 export const TEAM_NAME: Record<number, string> = { 1: "USSR & China", 2: "NATO & allies" };
 
 export interface UnitGroup { id: string; spec: UnitSpec | undefined; name: string; total: number; destroyed: number; likely: number; onMap: number; slots: number[]; backIn: number | null }

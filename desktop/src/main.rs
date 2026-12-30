@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appupdate;
+mod uninstall;
 mod update;
 
 use ntl_engine::host::Host;
@@ -64,13 +65,17 @@ fn serve_pack(pack_dir: &Path, uri_path: &str) -> Response<Vec<u8>> {
     }
 }
 
+// Commands are marked `(async)` so that they run on a worker thread. Plain ones
+// run on the thread that draws the window, which then stands still for as long
+// as they take; creating a window from one can even lock up the app on Windows.
+
 /// Everything the interface asks of the engine goes through here.
-#[tauri::command]
+#[tauri::command(async)]
 fn engine(state: tauri::State<'_, App>, cmd: String, args: Value) -> Result<Value, String> {
     state.host.command(&cmd, args)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn app_info(state: tauri::State<'_, App>) -> Value {
     let program = std::env::current_exe()
         .ok()
@@ -84,8 +89,74 @@ fn app_info(state: tauri::State<'_, App>) -> Value {
     })
 }
 
+/// Size of everything in the app's windows; 1 is normal.
+#[tauri::command(async)]
+fn set_scale(app: tauri::AppHandle, scale: f64) -> Result<(), String> {
+    let scale = if scale.is_finite() { scale.clamp(0.5, 3.0) } else { 1.0 };
+    for window in app.webview_windows().values() {
+        window.set_zoom(scale).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Everything this copy of the app has put on the computer.
+fn places(app: &tauri::AppHandle, state: &App) -> Result<uninstall::Places, String> {
+    let paths = app.path();
+    let portable = appupdate::is_portable();
+    // Next to an installed copy a portable one leaves the shared places alone.
+    let alone = !portable || !uninstall::installed_copy_exists();
+    let link = "Nuclear Thunder Live.lnk";
+    let mut shortcuts = Vec::new();
+    let mut profile = Vec::new();
+    if alone {
+        if let Ok(dir) = paths.desktop_dir() {
+            shortcuts.push(dir.join(link));
+        }
+        if let Some(dir) = std::env::var_os("APPDATA") {
+            shortcuts.push(PathBuf::from(dir).join(r"Microsoft\Windows\Start Menu\Programs").join(link));
+        }
+        profile.extend(paths.app_data_dir());
+        profile.extend(paths.app_local_data_dir());
+        profile.dedup();
+    }
+    Ok(uninstall::Places {
+        exe: std::env::current_exe().map_err(|e| e.to_string())?,
+        portable,
+        data: state.data_root.clone(),
+        profile,
+        shortcuts,
+        updates: appupdate::download_dir(),
+    })
+}
+
+/// What "Uninstall" would remove, for the user to read first.
+#[tauri::command(async)]
+fn uninstall_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, App>,
+) -> Result<Vec<uninstall::Item>, String> {
+    Ok(uninstall::plan(&places(&app, &state)?))
+}
+
+/// Removes the app and everything it ever stored, then closes it.
+#[tauri::command(async)]
+fn uninstall_everything(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, App>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the main window can uninstall the app.".into());
+    }
+    let places = places(&app, &state)?;
+    state.host.stop();
+    uninstall::run(&places)?;
+    app.exit(0);
+    Ok(())
+}
+
 /// Opens the program's folder or its data folder in Explorer.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_folder(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, App>,
@@ -128,7 +199,7 @@ async fn update_data(state: tauri::State<'_, App>) -> Result<String, String> {
 }
 
 /// Starts the app again, for example to use freshly downloaded map data.
-#[tauri::command]
+#[tauri::command(async)]
 fn restart_app(window: tauri::WebviewWindow, app: tauri::AppHandle) {
     if window.label() == "main" {
         app.restart();
@@ -167,7 +238,7 @@ async fn app_update_install(
 }
 
 /// Shows, hides or (un)locks the mini map window. Only the main window may ask.
-#[tauri::command]
+#[tauri::command(async)]
 fn overlay(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
@@ -263,11 +334,15 @@ fn portable_root() -> Option<PathBuf> {
 
 fn main() {
     tauri::Builder::default()
-        .register_uri_scheme_protocol("pack", |context, request| {
-            match context.app_handle().try_state::<App>() {
-                Some(state) => serve_pack(&state.pack_dir, request.uri().path()),
-                None => respond(StatusCode::SERVICE_UNAVAILABLE, "text/plain", Vec::new()),
-            }
+        .register_asynchronous_uri_scheme_protocol("pack", |context, request, responder| {
+            let pack_dir = context.app_handle().try_state::<App>().map(|state| state.pack_dir.clone());
+            // The map pictures are several megabytes: read them off the window's thread.
+            std::thread::spawn(move || {
+                responder.respond(match pack_dir {
+                    Some(dir) => serve_pack(&dir, request.uri().path()),
+                    None => respond(StatusCode::SERVICE_UNAVAILABLE, "text/plain", Vec::new()),
+                });
+            });
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -355,6 +430,9 @@ fn main() {
             update_data,
             overlay,
             restart_app,
+            set_scale,
+            uninstall_plan,
+            uninstall_everything,
             app_update_check,
             app_update_install,
             open_folder

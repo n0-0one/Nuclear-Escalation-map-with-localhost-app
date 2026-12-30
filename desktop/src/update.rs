@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const FEED: &str = "https://raw.githubusercontent.com/n0-0one/Nuclear-Escalation-map-with-localhost-app-V2/data-feed/data/";
+pub const FEED: &str = "https://raw.githubusercontent.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/data-feed/data/";
 const MAX_FILE: u64 = 32 * 1024 * 1024;
 const MAX_TOTAL: u64 = 250 * 1024 * 1024;
 
