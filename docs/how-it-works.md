@@ -77,6 +77,20 @@ Every update the app counts live enemy units inside your chosen blast radius aro
 
 Your point of interest is one of the icons on the game's map. The app compares it with the mission position of every enemy unit and building that is still standing and shows the way to the nearest one in metres, east-west and north-south, as on the game's map. The shift of the icons described above is taken off first. The guide is only in the main window, not in the mini map.
 
+## When the window fails
+
+The window is only a view. The battle is followed by the engine, which runs in the app itself, while the window is drawn by Microsoft WebView2 in processes of its own. Next to a game that takes all the memory it can get, one of those processes sometimes ends, and the window would stay black or white. The app watches them:
+
+| What happened | What the app does |
+|---|---|
+| The graphics process ended, or the driver was restarted | draws the map and its symbols again; when it keeps happening, with a lighter map picture |
+| The page crashed | loads it again |
+| The whole browser behind the window ended | opens the window again in the same place, behind the game if it was behind it |
+| The page has not answered for a while | loads it again, then opens a new window |
+| Nothing of this helps | starts itself again, once |
+
+None of it takes the focus away from the game. What failed is kept in `problems.log` in the app's data folder and is part of *Copy diagnostics*.
+
 ## What it cannot do
 
 - Place aiming points for you. The game accepts them only from clicks on its own tactical map, and a program that clicks for you would break its rules.

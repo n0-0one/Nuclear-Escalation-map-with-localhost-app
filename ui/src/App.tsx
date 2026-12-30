@@ -5,7 +5,7 @@ import { level, loadError, notice, noticeRestart, prefs, snapshot } from "./stor
 import { isDesktop, shell } from "./transport";
 import { Bar, openPopover, settingsOpen, ThreatChip } from "./ui/Bar";
 import { UpdateBanner } from "./ui/Update";
-import { bannerShown, startUpdateChecks } from "./ui/updates";
+import { bannerShown, fighting, startUpdateChecks } from "./ui/updates";
 import { FILTERS, pickFilter, selected, setPref } from "./store";
 import { closeSettings, SettingsDialog } from "./ui/Settings";
 import { announceUpdate, Changelog, changelogOpen } from "./ui/Changelog";
@@ -125,7 +125,7 @@ export function App() {
       <div class="banners">
         {loadError.value && <div class="banner error material">{loadError.value}</div>}
         {/* updating restarts the app too, and brings the newest map data along */}
-        {!loadError.value && !bannerShown.value && notice.value && (
+        {!loadError.value && !bannerShown.value && !fighting.value && notice.value && (
           <div class="banner material">
             <span>{notice.value}</span>
             {noticeRestart.value && <button onClick={() => shell("restart_app")}>Restart now</button>}

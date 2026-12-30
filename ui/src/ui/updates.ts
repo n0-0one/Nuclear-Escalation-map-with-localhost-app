@@ -32,13 +32,14 @@ export const putOffUpdate = () => {
   updateError.value = null;
 };
 
-/** In a real battle only the small button at the top shows; the banner waits until it is over. */
+/** A real battle is going on: nothing that can wait gets in the way now. */
+export const fighting = computed(() => isLive.value && !snapshot.value?.demo);
+/** In a battle only the small button at the top shows; the banner waits until it is over. */
 export const bannerShown = computed(() => {
   const update = appUpdate.value;
   if (!update?.newer) return false;
   if (updating.value || updateError.value) return true;
-  const fighting = isLive.value && !snapshot.value?.demo;
-  return !fighting && later.value !== update.latest;
+  return !fighting.value && later.value !== update.latest;
 });
 
 function receive(info: AppUpdate | null) {
@@ -104,10 +105,10 @@ export function startUpdateChecks() {
   setTimeout(quietCheck, 1500);
   window.addEventListener("focus", quietCheck);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && quietCheck());
-  let fighting = false;
+  let before = false;
   effect(() => {
     const now = isLive.value;
-    if (fighting && !now) untracked(quietCheck);
-    fighting = now;
+    if (before && !now) untracked(quietCheck);
+    before = now;
   });
 }
