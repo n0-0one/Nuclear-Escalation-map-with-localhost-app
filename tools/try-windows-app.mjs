@@ -1,7 +1,12 @@
 // Uses the finished Windows app the way a person would and checks that it
 // answers: sliders, sizes, mini map window and, with --uninstall, the
 // "Delete everything" button. Runs in the build (see .github/workflows/ci.yml);
-// needs the npm package playwright-core.
+// needs the npm package playwright-core. The window has to be told to listen on
+// port 9333, on a build machine by this registry value (Windows ignores the
+// environment variable for programs run as administrator):
+//
+//   reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments
+//       /v * /t REG_SZ /d --remote-debugging-port=9333
 //
 //   node tools/try-windows-app.mjs <program.exe> <folder for screenshots> [--uninstall]
 
@@ -30,7 +35,7 @@ async function until(what, seconds, test) {
 
 mkdirSync(out, { recursive: true });
 const app = spawn(exe, [], {
-  env: { ...process.env, NTL_DEMO: "northern_islands", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
+  env: { ...process.env, NTL_DEMO: "northern_islands" },
   stdio: "ignore",
 });
 let exited = null;

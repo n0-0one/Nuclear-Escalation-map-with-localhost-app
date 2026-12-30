@@ -1,95 +1,81 @@
 # Nuclear Thunder Live
 
-A live companion map for War Thunder's **Nuclear Escalation** event, for Windows.
+**A live map for War Thunder's Nuclear Escalation event.** It shows which SAM sites, depots and ships are still standing, where enemy columns are, and how many metres your point of interest is off the target. For Windows, free, no account.
 
-It reads what the game itself reports while you play and turns it into a planning map: which air defences are still alive, where enemy columns are (even after they drop off your map), and where enough enemies are bunched together to be worth a nuclear strike.
+**[Download](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest)** · [User guide](docs/guide.md) · [Is it safe?](#is-it-safe) · [Is it allowed?](#is-it-allowed) · [Report a problem](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/issues)
 
-![The app during a battle](docs/screenshot.webp)
+![Zooming in on a SAM site and moving the point of interest until it is on the launcher](docs/demo.webp)
+
+*The built-in demo battle. You can try everything in it without starting the game.*
 
 ## What it does
 
-| | |
-|---|---|
-| **Knows your battle** | Works out the map, your team and the BR bracket by itself within seconds of spawning. You can override any of them from the top bar. |
-| **Tracks what is destroyed** | Vehicles, ships and the depot buildings themselves. It reads the in-game kill feed (in every game language), watches the map, and notices what is *missing*: a unit whose surroundings are on the map while it is not must be gone. That is how it fills in many of the targets destroyed before you joined a running battle. Each call is labelled *confirmed*, *probable* or *marked by you*; when the feed names a unit type but not which one, the places it can still be get a "?". A destroyed depot shows when it will be repaired, and its air defence returns at that moment. A ship or SAM site whose weapons are all gone is shown as out of action. |
-| **All four maps** | Archipelago, Volcano Valley, South Eastern City and Northern Islands (added in game version 2.62), every BR bracket, both side layouts. Coastal anti-ship missile batteries are listed with the launchers; close up, a battery waiting at its spawn point is drawn as a row of its launchers and its air-defence escort. Where the game has no picture of a vehicle, the app shows a photograph of the real one with its author. |
-| **Follows ships** | Warships sail their patrol routes. Seen ships are drawn where they are; unseen ones where they should be by now (dashed ring), using the speed measured while they were visible. Sunk ships are crossed out. |
-| **Notices captured sites** | When friendly or enemy AI takes a depot, strongpoint or airfield, the site changes colour; pointing at it says *captured*. You can also set the owner by hand. |
-| **Follows enemy columns** | Supply and armoured columns are followed while visible. When they are no longer spotted, the app keeps estimating where they are along their road and shows how sure it is. |
-| **Points out strike targets** | When a column drives next to a depot or strongpoint, that area lights up softly on the map and in the mini map, with a countdown before it happens. |
-| **Warns of crowds** | When many enemy vehicles gather in one place (a column at a site, or columns meeting), the spot glows amber with the number of vehicles, and an amber chip at the top of the map takes you there with one click. No sound. |
-| **Shows where you are hidden** | Terrain cover: the parts of the map where enemy air defence can actually see you at your current altitude, with hills and mountains blocking the rest. |
-| **Lists the nearest SAM sites** | Numbered 1-10 with distance, bearing and grid square, nearest first, so you can drop the game's aiming points on them quickly. |
-| **Stays current** | Map data is rebuilt automatically from the public War Thunder datamine after game updates and downloaded by the app. New app versions install from inside the app. |
-| **Works without the game** | Study any map, side and BR bracket offline, or run the built-in demo battle. |
+- **Tracks what is destroyed.** It reads the kill feed in every game language and watches the game's map. Join a battle halfway through and it still works out much of what was destroyed before you came.
+- **Guides your aim.** Put your point of interest near a target and the app says `← 35 m  ↑ 20 m` until it is on it.
+- **Follows enemy columns**, also after they drop off your map, and tells you when many vehicles are in one place and worth a nuke.
+- **Knows every vehicle.** All four maps, every BR bracket, both sides, with pictures from the game, weapon reach and radar reach.
+- **Shows where you are hidden.** Terrain cover against enemy air defence at your altitude.
+- **Finds your battle by itself.** Map, side and BR bracket are recognised within seconds of spawning.
 
-## Install
+![The whole map during a battle](docs/screenshot.webp)
 
-1. Open the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest).
-2. Download **Nuclear-Thunder-Live-Setup.exe** and run it. (Or download the portable ZIP, unpack it anywhere and run `Nuclear-Thunder-Live.exe`.)
+## Download
+
+1. Get **Nuclear-Thunder-Live-Setup.exe** from the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest), or the portable ZIP if you would rather not install anything.
+2. Run it. It installs for your Windows user only and needs no administrator rights.
 3. Start War Thunder. The app connects by itself.
 
-Windows may show a "Windows protected your PC" notice because the installer is not signed with a paid certificate. Choose **More info → Run anyway**. The app needs the Microsoft Edge WebView2 runtime, which Windows 10 and 11 normally already have; the installer fetches it if it is missing.
+Windows will say *"Windows protected your PC"*, because the installer has no paid signing certificate. *More info → Run anyway* starts it. If you want to check the file first, see below.
 
-## Use it
+## Is it safe?
 
-- **Top left** - the battle: connection state, map, your team and BR bracket. The app works these out by itself. Click it to change any of them, or to read how it decided. If it says *check side*, pick your team there.
-- **Filter row** - click **SAM sites** (or any other group) to see only that. Click **All** to see everything again. Hold Ctrl while clicking to combine groups. **Enemy only** hides your own side.
-- **Map** - drag to move, scroll to zoom. Zoomed out, sites that would overlap merge into one symbol with a count (point at it for the list, click to zoom in). The map stays quiet: names, losses, return timers and convoy roads appear when you **point at** a site or column. **Hover a site** to see its vehicles and buildings with pictures and how many are destroyed; click it for full details. **Hover a column** to see the vehicles it is made of. **Zoom in** and every vehicle and depot building (fuel tanks, ammo store, tank garage, with their hit points) is drawn on its own. Roads stay sharp at any zoom, and dirt roads that the game's own map leaves out are added as thin dashed tracks (*All roads* in the overlays menu). The map picture is the game's own, as in the game; the *Map picture* slider in the overlays menu can make it darker or lighter.
-- **Map symbols** - the layers button (top right) switches between NATO, USSR and War Thunder symbols, all taken from the game, or the app's own simple ones.
-- **Destroyed units** - a destroyed site gets a red cross, a damaged one a badge such as `2/3`. The *Air defence* tab lists everything that has been knocked out.
-- **Your marks** - your point of interest is drawn as a large cyan crosshair with its distance, and your aiming points (up to 10) the same way in yellow, with their number and distance, when the game reports them.
-- **Side panel** - *Strike* (alerts and best targets), *Air defence* (the ten nearest live SAM sites), *Convoys* and *Log*.
-- **Top right** - *follow me* (keeps you in the middle of the map), map symbols and overlays (weapon reach, terrain cover, radar reach, names, grid), the side panel switch and Settings.
-- **Warnings** - a red bar appears while you are inside the reach of an enemy SAM site, and destroyed air defence that will come back shows a countdown on the map.
-- **Keys** - `F` follow me, `1`-`9` filters (`Shift` to combine), `0` show all, `E` enemy only, `P` side panel, `Esc` close.
+You should not have to take a stranger's word for it, so here is what you can check.
 
-### Updates
+| | |
+|---|---|
+| **It only reads** | The app reads the small web page War Thunder itself serves on your computer, `127.0.0.1:8111`, the same one behind the game's browser map. It does not open the game's memory or files, add anything to the game, or press keys and buttons for you. |
+| **It talks to GitHub and nobody else** | `raw.githubusercontent.com` for new map data, `api.github.com` and `github.com` for new versions. No account, no ads, no statistics. Nothing about you or your battles leaves your computer. |
+| **It is built in public** | Every release is built from this source code by [GitHub Actions](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/actions), not on somebody's own computer. Before anything is published, the build installs the app on a clean Windows, uses it, uninstalls it and looks for leftovers. |
+| **You can prove your copy is that build** | `gh attestation verify Nuclear-Thunder-Live-Setup.exe --repo n0-0one/Nuclear-Escalation-map-with-localhost-app` (needs [GitHub's command line tool](https://cli.github.com)). Or compare its SHA-256 with `SHA256SUMS.txt` in the release. |
+| **It leaves when you ask** | *Settings → Uninstall* lists every file and folder it will delete, then removes all of it, settings and registry entry included. |
 
-The app checks for new versions by itself: shortly after it starts, every 15 minutes while it is open, and when you switch back to it. When one is out, a blue **Update** button appears at the top right. One click is enough: the app downloads the new version, checks it against the checksum published with the release, installs it and starts again by itself. Your settings are kept. After an update the **changelog** opens once; it is always available in Settings.
+Found a security problem? See [SECURITY.md](SECURITY.md).
 
-- **Installed copy:** the new version is installed in the background without any window, and the app restarts into it; shortcuts and the taskbar pin stay as they are. (Versions up to 2.8.1 still show the installer once.)
-- **Portable copy:** the new version is unpacked into the app's own folder and restarted. Your settings and recordings are kept.
+## Is it allowed?
 
-### Everything in one folder
+Gaijin does not approve or certify any third-party tool, this one included, and could change its rules at any time. This is what its community managers have said in public:
 
-The **portable ZIP** keeps everything in the folder you unpack it to: the program, the map data, and a `user-data` folder with your settings, map updates, recordings and browser cache. Nothing goes to AppData. To move it, move the folder; to remove it, delete the folder. *Settings → Folders* shows and opens these folders.
+> Usage of such exposed data endpoints is generally permissible in forms that cannot be considered an ESP-like overlay.
 
-Already using the installed version? [`tools/move-to-one-folder.ps1`](tools/move-to-one-folder.ps1) sets up the portable version in a folder you choose, copies your settings and recordings over and makes a desktop shortcut.
+[OrsonES, June 2026](https://forum.warthunder.com/t/custom-localhost-map-for-air-sim/331827/8), about a map that reads the same local page and shows the heading and range to a clicked objective. That map "seems permissible and shouldn't result in account suspension".
 
-The **installed** version puts the program in `%LOCALAPPDATA%\Nuclear Thunder Live` and settings in `%APPDATA%\io.github.n0-0one.nuclear-thunder-live`.
+> Generally speaking, using localhost data to display overlays is considered fine and not a bannable offense. However, displaying enemy markers in a markerless mode incorporated into a compass-heading-style UI overlay, which our map tool doesn't do, gives advantage over others players. [...] we do not approve using this data in such way even if it is publicly available.
 
-For the mini map window to stay on top of the game, run War Thunder in **borderless** or **windowed** mode.
+[Stona_WT, May 2024](https://forum.warthunder.com/t/tools-using-data-provided-on-port-8111/106664/197), [repeated in August 2026](https://forum.warthunder.com/t/possible-cheats-developed-for-telemetry-interface/348208/2).
 
-### If something looks wrong
+So this app stays a map. It marks nothing in your cockpit view, shows nothing relative to the nose of your aircraft, and does nothing in the game for you. The small mini map window is a plain map with north at the top, like the game's own. If you want to be on the safe side, use the app on a second screen.
 
-Open **Settings → Copy diagnostics** during the battle and paste the text into an issue. It lists what the game reported (kinds of map icons, colours, the latest kill-feed lines) and how the app read it. For a deeper look, **Record this battle** saves everything the game reports to a file on your computer.
+## Aiming with it
 
-## Is it allowed? Is it safe?
+1. In the app, zoom in on a site or double-click it, and note which launcher or radar you want.
+2. In the game, open the tactical map and mark that spot as your **point of interest**.
+3. The app shows how far off you are. Correct the mark until it says **On target**.
 
-The app only reads the small web page War Thunder itself serves on your own computer at `127.0.0.1:8111` (the same one behind the game's browser map). It does not read the game's memory, change its files, inject anything or press keys for you, and it sends nothing about you or your battles to the internet. The only thing it downloads is map data, from this repository.
+The game does not tell other programs where your yellow aiming points are, only the point of interest. Bind **Link Point of Interest to Aiming Point** in the game's controls: the point of interest then jumps to whichever aiming point you select, and the app guides you onto each one in turn.
 
-Gaijin can change or restrict that local page at any time. If they do, the app says so instead of guessing.
+More in the [user guide](docs/guide.md).
 
 ## Good to know
 
-- **Aiming points are placed by you.** The game only accepts aiming points from mouse clicks on its own tactical map; it offers no way for another program to set them, and faking your mouse would break the "one key, one action" rule. The app does the next best thing: it tells you exactly which sites to click, in order.
-- **Enemy units are only on your map while a teammate or friendly radar detects them.** So "left the map" does not always mean "destroyed". The app only calls a unit destroyed when the kill feed names it, or when it vanishes while its neighbours stay visible.
-- **Estimated columns and ships are estimates.** The amber band on the road shows how far off a column may be; a dashed ring marks a ship that is not on the map right now.
-- **The game's map can be slightly off.** Icons on the game's map are not always exactly over the unit; the app learns that offset during the battle so kills are still put on the right unit.
-- **Blast radius is your setting.** The game files give each bomb's yield but not its blast radius.
-- This build has been tested against a simulated battle built from the real mission data, not yet against every situation in a real match. If something looks wrong, use *Settings → Record this battle to a file* and attach the file to an issue.
+- Enemy units are on your map only while your team detects them. The app calls something destroyed when the kill feed says so, or when it is missing while everything around it is visible, and it tells you which of the two it was.
+- Positions of columns and ships that are out of sight are estimates, and are drawn as such.
+- The game's files give a bomb's yield but not its blast radius, so you set the radius yourself.
+- War Thunder has to run in borderless or windowed mode for the mini map to stay on top of it.
 
 ## Where the data comes from
 
-- **Read directly from the public [War Thunder datamine](https://github.com/gszabi99/War-Thunder-Datamine) by this project:** every unit position for all maps, both side layouts and all BR brackets, convoy links, battle ratings, unit names and kill-feed wording.
-- **From [Nuclear Thunder Interactive Map](https://github.com/majorlier/nuclear-thunder-interactive-map) by majorlier, which this project builds on:** weapon and radar ranges, mission rule constants, terrain, roads, map pictures and the pictures of depot buildings (these exist only in the installed game, not in the datamine). Building names and hit points are read from the datamine.
-- **How aiming points work:** Gaijin's official news posts.
+Unit positions, names and battle ratings come from the public [War Thunder Datamine](https://github.com/gszabi99/War-Thunder-Datamine) by gszabi99 and are refreshed every day by themselves. Weapon ranges, terrain, roads, map pictures and most vehicle pictures come from the [Nuclear Thunder Interactive Map](https://github.com/majorlier/nuclear-thunder-interactive-map) by majorlier, which this project builds on. [NOTICE.md](NOTICE.md) has the full credits.
 
-See [NOTICE.md](NOTICE.md) for full credits. This is a fan project and is not affiliated with Gaijin Entertainment.
+This is a fan project. It is not affiliated with or endorsed by Gaijin Entertainment.
 
-## More
-
-- [How it works](docs/how-it-works.md)
-- [Map data and updates](docs/data-updates.md)
-- [Building from source](docs/development.md)
+**For developers:** [how it works](docs/how-it-works.md) · [map data and updates](docs/data-updates.md) · [building from source](docs/development.md)

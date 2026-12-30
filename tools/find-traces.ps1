@@ -11,15 +11,15 @@ $places = @($env:USERPROFILE, $env:ProgramData, $env:ProgramFiles, ${env:Program
 
 function Find-Files {
   foreach ($place in $places) {
-    Get-ChildItem $place -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $name } | ForEach-Object { $_.FullName }
+    # dir is many times faster here than Get-ChildItem
+    & cmd.exe /d /c "dir /s /b /a `"$place\*nuclear*thunder*live*`" `"$place\*io.github.n0-0one*`" 2>nul"
   }
 }
 function Find-Registry {
   foreach ($word in "Nuclear Thunder Live", "nuclear-thunder-live", "n0-0one") {
-    foreach ($hive in "HKCU\Software", "HKLM\Software") {
-      & reg.exe query $hive /f $word /s 2>$null | Where-Object { $_ -match "^HKEY_" -or $_ -match $name }
-    }
+    & reg.exe query HKCU\Software /f $word /s 2>$null | Where-Object { $_ -match "^HKEY_" -or $_ -match $name }
   }
+  & reg.exe query HKLM\Software /f "Nuclear Thunder Live" /s 2>$null | Where-Object { $_ -match "^HKEY_" -or $_ -match $name }
 }
 
 # the app removes the last things a moment after it has closed

@@ -10,7 +10,7 @@ Everything the app knows about the event lives in the `data/` folder (about 24 M
 | `levels/<map>.roads.json` | Road network used to route columns |
 | `levels/<map>.lines.json` | The same roads for drawing: those on the map picture in its own colour, and those the picture leaves out |
 | `levels/<map>.webp`, `.height.webp` | Map picture and terrain heights |
-| `units/*.webp` | Small unit pictures: the game's own, or a photograph where it has none (`photo_*`) |
+| `units/*.webp` | Small unit pictures: from the game's files, or where those have none a screenshot from the game or a photograph (`photo_*`) |
 
 ## Staying current after game updates
 
@@ -28,7 +28,7 @@ The app checks that branch shortly after it starts (and on demand in Settings). 
 
 - **Read directly from the datamine by this project** (`pipeline/extract.py`, `pipeline/extras.py`): the list of missions and maps, every unit position for both side layouts and all BR brackets, convoy links, rocket-launcher areas, map bounds, mission settings, every vehicle's battle rating, unit names in all game languages, kill-feed wording and nuclear bomb yields.
 - **Taken from majorlier's Nuclear Thunder Interactive Map** (data files only): weapon and radar ranges, the mission's rule constants, and terrain, roads and map pictures. The last three exist only in the installed game, not in the datamine.
-- **Photographs** (`pipeline/photos`): vehicles and ships the game has no picture of. `photos.json` holds the author, licence and source page of each; the app shows the author under the picture.
+- **Screenshots and photographs** (`pipeline/photos`): vehicles and ships the game's files have no picture of. `photos.json` holds the author and source page of each; entries with `"game": true` are screenshots from the game, the others photographs of the real vehicle with their licence. The app shows the author under the picture. To replace a photograph, put a 480 pixel wide WebP picture into the folder and change its entry.
 
 So a new map or BR bracket appears with correct positions as soon as it reaches the datamine. A unit type nobody has ranges for yet still shows up, just without a range ring. If the datamine's event files are newer than the reference ranges, the manifest lists them under `pending_game_changes` and Settings says so.
 

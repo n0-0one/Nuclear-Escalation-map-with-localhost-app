@@ -23,6 +23,7 @@ jobs:
       - name: Installed copy
         shell: pwsh
         run: |
+          reg.exe add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v "*" /t REG_SZ /d "--remote-debugging-port=9333" /f
           $p = Start-Process -FilePath out/Nuclear-Thunder-Live-Setup.exe -ArgumentList "/S" -PassThru; $p.WaitForExit(200000) | Out-Null
           $exe = (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live") -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
           Push-Location tools

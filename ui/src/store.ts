@@ -384,7 +384,8 @@ export const guide = computed<Guide | null>(() => {
   let best: Guide | null = null;
   const look = (si: number, within: number) => {
     const site = v.sites[si], state = states.get(si);
-    if (!state || state.owner !== enemy) return;
+    // a ship out of sight is only roughly where it is drawn
+    if (!state || state.owner !== enemy || (state.ship && state.ship.state !== "observed")) return;
     const consider = (p: [number, number], name: string) => {
       const right = p[0] - point.p[0], up = p[1] - point.p[1], dist = Math.hypot(right, up);
       if (dist < (best?.dist ?? within)) best = { site: si, name, p, right, up, dist, on: dist <= ON_TARGET_M };
@@ -392,7 +393,6 @@ export const guide = computed<Guide | null>(() => {
     site.units.forEach((u, slot) => {
       if (!((u.e >> bit) & 1) || state.units.get(slot)?.[0] === "destroyed") return;
       const spec = c.units[u.u];
-      // a ship is where it sails now
       consider(state.ship?.p ?? u.p, (spec?.s ?? spec?.n ?? u.u).replace(/"/g, ""));
     });
     (site.bld ?? []).forEach((b, i) => {

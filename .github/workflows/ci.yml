@@ -55,7 +55,9 @@ jobs:
     runs-on: windows-latest
     needs: [engine, interface]
     permissions:
-      contents: write
+      contents: write # publish a release
+      id-token: write # sign the statement about how the downloads were built
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -131,6 +133,7 @@ jobs:
         timeout-minutes: 10
         run: |
           npm install --no-save --no-package-lock --prefix tools playwright-core@1.55 | Out-Null
+          reg.exe add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v "*" /t REG_SZ /d "--remote-debugging-port=9333" /f
           Push-Location tools
           $exe = (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live") -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
           node try-windows-app.mjs $exe ../out/screenshots --uninstall
@@ -180,6 +183,13 @@ jobs:
       - name: Release notes from the changelog
         shell: bash
         run: node tools/release-notes.mjs "${{ inputs.release || github.ref_name }}" > out/NOTES.md && cat out/NOTES.md
+      - name: Sign a statement that these downloads were built here from this source
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            out/Nuclear-Thunder-Live-Setup.exe
+            out/Nuclear-Thunder-Live-Portable.zip
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
         uses: softprops/action-gh-release@v2

@@ -1,0 +1,28 @@
+name: Something is wrong
+description: The app shows something wrong, does not connect or does not work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: "Example: the app says SAM site 03 is destroyed, but its radar is still on the map."
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: "In the app: Settings → Copy diagnostics, best during the battle. Paste it here."
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: "Settings → App. Installed or portable?"
+      placeholder: "3.0.0, installed"
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshot or recording
+      description: "A screenshot of the app next to the game's map helps most. For a deeper look, record the battle (Settings → Record this battle) and attach the file."

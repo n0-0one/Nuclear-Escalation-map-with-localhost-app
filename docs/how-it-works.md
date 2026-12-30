@@ -24,6 +24,12 @@ Nothing else is read, and nothing is ever written to the game.
 
 Every answer carries a confidence, and you can override any of them.
 
+### One battle or the next?
+
+The game's page is not a steady source. In the middle of a battle it can answer with an empty map, say "no map", or count its map number up when you change aircraft. So none of these ends a battle for the app. It starts over only when the map's size changes, when the game was restarted (its messages are numbered from 1 again), or when the battle clock in the kill feed jumps back.
+
+After more than 20 seconds without a map the app begins afresh, but keeps the last battle aside. If the kill feed's clock then simply went on, it is still the same battle, and everything known about it comes back. The kill feed also holds messages from before the app was started; they are used as soon as a new one shows that they belong to this battle.
+
 ## Destroyed or just out of sight?
 
 The mission only shows an enemy unit while a friendly unit or radar detects it, and for ten seconds after. So a unit leaving the map proves nothing by itself. The app calls a unit destroyed when, strongest first:
@@ -39,7 +45,7 @@ What cannot be known stays open: an enemy unit in an area nobody has looked at s
 
 ### Depot buildings
 
-Fuel tanks, ammo stores and tank garages are ordinary mission units with a name in the kill feed and an icon on the map, so the app tracks them in the same way. A depot counts as destroyed when its main building is. The mission repairs it 900 seconds later, and only then (or when the depot is captured) do its air-defence units come back.
+Fuel tanks, ammo stores and tank garages are ordinary mission units with a name in the kill feed and an icon on the map, so the app tracks them in the same way. A depot counts as destroyed when its main building is. The mission repairs it 900 seconds later, and only then (or when the depot is captured) do its air-defence units come back. When nobody saw a building being destroyed, nobody knows when it will be back either: the app then takes back its call five minutes after it last found the building missing.
 
 A kill the app cannot place yet is kept and matched later: as soon as every unit of that type but one has been seen alive since the kill, the remaining one is called *probable* (process of elimination). Until then the places it can still be are listed in the log and, when there are only a few, marked "?" on the map. A unit that shows up again is alive again, whatever was decided before. Units the mission restores on a timer show when they may be back.
 
@@ -67,9 +73,14 @@ While a column is on your map the app follows it and works out which route it is
 
 Every update the app counts live enemy units inside your chosen blast radius around each enemy site and each column. When a column is inside that radius of a depot or strongpoint, or will be within the warning time you set, the area glows softly on the map and on the mini map, and a quiet tone plays (optional). Friendly units inside the radius are counted and shown as a warning.
 
+## Target guide
+
+Your point of interest is one of the icons on the game's map. The app compares it with the mission position of every enemy unit and building that is still standing and shows the way to the nearest one in metres, east-west and north-south, as on the game's map. The shift of the icons described above is taken off first. The guide is only in the main window, not in the mini map.
+
 ## What it cannot do
 
-- Place aiming points for you (the game accepts them only from clicks on its own tactical map).
+- Place aiming points for you. The game accepts them only from clicks on its own tactical map, and a program that clicks for you would break its rules.
+- See your aiming points. The game's page has not been seen to report them, only the point of interest.
 - See units that nobody on your team detects.
 - Know the blast radius of each bomb (not in the game files) - you set it.
 - Tell whether Gaijin will keep the local web page as it is.

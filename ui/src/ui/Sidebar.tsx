@@ -86,7 +86,7 @@ function Defence({ s, v }: { s: Snapshot; v: Variant }) {
       <h3>Nearest live air defence</h3>
       {s.cues.length === 0 && <Empty>{s.player ? "No live enemy SAM site is known." : "Waiting for your position."}</Empty>}
       {s.cues.map((cue, i) => <CueRow key={cue.site} cue={cue} index={i} v={v} />)}
-      {s.cues.length > 0 && <p class="hint">The numbers follow the game's ten aiming-point slots: click these sites in this order on the in-game tactical map.</p>}
+      {s.cues.length > 0 && <p class="hint">The numbers follow the game's ten aiming-point slots: click these sites in this order on the game's tactical map. Then go through the points with "Link Point of Interest to Aiming Point" on, and the app says how far off each one is.</p>}
       <h3>Destroyed or damaged</h3>
       {hit.length === 0 && <Empty>Nothing on the enemy side has been knocked out yet.</Empty>}
       {hit.map(({ site, si, state }) => (
