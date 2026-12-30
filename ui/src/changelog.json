@@ -1,7 +1,7 @@
 [
  {
   "version": "3.0.0",
-  "date": "2026-12-31",
+  "date": "2026-12-30",
   "title": "Target guide, pictures from the game, and much faster",
   "manual": true,
   "sections": [
@@ -31,7 +31,8 @@
      "Leave a battle and come back: the app sees that it is the same one and restores what it knew.",
      "Started the app in the middle of a battle? It now also uses the kill feed from before it was running.",
      "Kills are now read in Chinese, and for the M48 and the Gepards in every language.",
-     "A depot that may have been repaired in the meantime no longer counts as destroyed."
+     "A depot that may have been repaired in the meantime no longer counts as destroyed.",
+     "Changing the blast radius during a battle no longer clears what was destroyed."
     ]
    },
    {

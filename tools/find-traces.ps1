@@ -7,13 +7,14 @@
 # hold no data of the app, and are only listed here.
 
 $name = "nuclear.?thunder.?live|io\.github\.n0-0one"
-$places = @($env:USERPROFILE, $env:ProgramData, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path $_) }
+$shared = @($env:ProgramData, "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path $_) }
 
 function Find-Files {
-  foreach ($place in $places) {
-    # dir is many times faster here than Get-ChildItem
-    & cmd.exe /d /c "dir /s /b /a `"$place\*nuclear*thunder*live*`" `"$place\*io.github.n0-0one*`" 2>nul"
-  }
+  # everything in the user's profile; "dir" is many times faster here than Get-ChildItem
+  $home_ = $env:USERPROFILE
+  & cmd.exe /d /c "dir /s /b /a `"$home_\*nuclear*thunder*live*`" `"$home_\*io.github.n0-0one*`" 2>nul"
+  # where programs for all users go, each has a folder or shortcut of its own at the top
+  Get-ChildItem $shared -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $name } | ForEach-Object { $_.FullName }
 }
 function Find-Registry {
   foreach ($word in "Nuclear Thunder Live", "nuclear-thunder-live", "n0-0one") {
@@ -32,13 +33,19 @@ do { Start-Sleep -Seconds 3; $files = @(Find-Files) } while ($files.Count -and (
 if ($files.Count) { $files | ForEach-Object { Write-Host "LEFT: $_" }; throw "Uninstalling left $($files.Count) files or folders." }
 Write-Host "No files or folders are left."
 
-$found = @(Find-Registry | Select-Object -Unique)
 $windows = "UserAssist|\\bam\\|Tracing|RADAR|WindowsRuntime|CloudStore|Notifications"
-$key = ""; $ours = @()
-foreach ($line in $found) {
-  if ($line -match "^HKEY_") { $key = $line }
-  if ($key -match $windows) { Write-Host "Windows' own note: $line" } else { $ours += $line }
+$key = ""; $ours = @(); $notes = @()
+foreach ($line in @(Find-Registry)) {
+  if ($line -match "^HKEY_") {
+    $key = $line # the values follow; the key itself only counts when it is named after the app
+    if ($key -match $name -or $key -match "\\n0-0one(\\|$)") { $ours += $key }
+  }
+  # the build also starts the program straight from its own folder, which is not an installation
+  elseif ($line -match "\\target\\release\\") { $notes += "About the build's own program file: $($line.Trim())" }
+  elseif ($key -match $windows) { $notes += "Windows' own note: $($line.Trim())" }
+  else { $ours += "$key : $($line.Trim())" }
 }
-if ($ours.Count) { $ours | ForEach-Object { Write-Host "LEFT: $_" }; throw "Uninstalling left entries in the registry." }
+$notes | Select-Object -Unique | ForEach-Object { Write-Host $_ }
+if ($ours.Count) { $ours | Select-Object -Unique | ForEach-Object { Write-Host "LEFT: $_" }; throw "Uninstalling left entries in the registry." }
 Write-Host "No registry entries are left."
 $global:LASTEXITCODE = 0 # "reg query" reports 1 when it finds nothing, which is what we want
