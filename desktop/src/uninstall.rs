@@ -163,15 +163,19 @@ pub fn plan(places: &Places) -> Vec<Item> {
 
 /// Removes everything. When this returns `Ok` the app has to close at once.
 pub fn run(places: &Places) -> Result<(), String> {
+    // First what can fail: it waits for the app to close, so nothing is lost if it does.
+    finish(places)?;
     if places.portable {
         for file in places.portable_files() {
             let _ = if file.is_dir() { std::fs::remove_dir_all(&file) } else { std::fs::remove_file(&file) };
         }
+        for shortcut in &places.shortcuts {
+            let _ = std::fs::remove_file(shortcut);
+        }
+        // Only when it is empty. On Windows the program is still in it; the last step does it there.
+        let _ = std::fs::remove_dir(places.program());
     }
-    for shortcut in places.shortcuts.iter().filter(|_| places.portable) {
-        let _ = std::fs::remove_file(shortcut);
-    }
-    finish(places)
+    Ok(())
 }
 
 /// Whether an installed copy is on this computer (asked by a portable one).

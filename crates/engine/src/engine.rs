@@ -297,7 +297,16 @@ struct Aside {
 struct Reported {
     ids: Vec<String>,
     victim_team: Option<u8>,
-    at: f64,
+    /// Battle clock of the line. Lines from the past arrive all at once, so their
+    /// moment is only known when the newest of them has set the clock.
+    time: Option<f64>,
+    read_at: f64,
+}
+
+impl Reported {
+    fn at(&self, clock_offset: Option<f64>) -> f64 {
+        self.time.zip(clock_offset).map_or(self.read_at, |(t, offset)| (t + offset).min(self.read_at))
+    }
 }
 
 struct Other {
@@ -458,10 +467,11 @@ impl Engine {
         let radius_changed = (settings.strike_radius_m - self.settings.strike_radius_m).abs() > 1.0;
         self.settings = settings;
         self.ident.mark_dirty();
-        if radius_changed {
-            self.world = None; // routes remember which sites they pass; rebuild
-        }
         self.reidentify();
+        if let (true, Some(world)) = (radius_changed, &self.world) {
+            // Routes remember which sites they pass. What is known about the units stays.
+            self.prepare_convoys(world.level, world.variant);
+        }
         self.seq += 1;
     }
 
@@ -507,7 +517,7 @@ impl Engine {
             if let Some(world) = &mut self.world {
                 world.resume();
                 for kill in &self.kills {
-                    world.kill_feed(&kill.ids, kill.victim_team, kill.at, &self.pack.core);
+                    world.kill_feed(&kill.ids, kill.victim_team, kill.at(self.clock_offset), &self.pack.core);
                 }
             }
             self.push_log("info", "Still the same battle: what was known is back.".into(), None);
@@ -594,6 +604,18 @@ impl Engine {
         Some((entry.0, entry.1.clone()))
     }
 
+    /// Works out the columns' routes on this map.
+    fn prepare_convoys(&mut self, level: usize, variant: usize) {
+        let lvl = &self.pack.levels[level];
+        let mut graph = RoadGraph::build(&lvl.road_file);
+        self.convoys.prepare(
+            &lvl.variants[variant],
+            &mut graph,
+            &self.pack.core.rules.resource_factory,
+            self.settings.strike_radius_m * 0.9,
+        );
+    }
+
     fn reidentify(&mut self) {
         let frame = self.map_info.as_ref().map(|info| MapFrame {
             min: V2(info.min[0], info.min[1]),
@@ -631,7 +653,7 @@ impl Engine {
                 let same_layout = current.is_some_and(|c| (c.0, c.1) == (level, variant));
                 let mut world = World::build(&self.pack, level, variant, era, team);
                 for kill in &self.kills {
-                    world.recall(&kill.ids, kill.victim_team, kill.at);
+                    world.recall(&kill.ids, kill.victim_team, kill.at(self.clock_offset));
                 }
                 match self.world.take() {
                     // only its bracket or side was corrected
@@ -645,15 +667,7 @@ impl Engine {
                 }
                 self.world = Some(world);
                 if !same_layout {
-                    let lvl = &self.pack.levels[level];
-                    let mut graph = RoadGraph::build(&lvl.road_file);
-                    let pass_radius = self.settings.strike_radius_m * 0.9;
-                    self.convoys.prepare(
-                        &lvl.variants[variant],
-                        &mut graph,
-                        &self.pack.core.rules.resource_factory,
-                        pass_radius,
-                    );
+                    self.prepare_convoys(level, variant);
                 }
                 let era_label = self.pack.core.eras[era].label.clone();
                 let name = self.pack.levels[level].name.clone();
@@ -794,9 +808,8 @@ impl Engine {
             self.feed_kills += 1;
             self.ident.see_kill(&ids);
             let victim_team = killer_team(&line.text, &self.pack).map(|t| 3 - t);
-            let at = line.time.zip(self.clock_offset).map_or(now, |(t, offset)| (t + offset).min(now));
             if self.kills.len() < 600 {
-                self.kills.push(Reported { ids: ids.clone(), victim_team, at });
+                self.kills.push(Reported { ids: ids.clone(), victim_team, time: line.time, read_at: now });
             }
             let Some(world) = &mut self.world else {
                 continue;

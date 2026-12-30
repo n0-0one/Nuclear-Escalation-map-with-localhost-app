@@ -76,7 +76,10 @@ function readPrefs(): Prefs {
   }
 }
 export const prefs = signal<Prefs>(readPrefs());
+/** The mini map window shares this storage but never changes a preference: its copy may be old. */
+const isMiniMap = new URLSearchParams(location.search).has("overlay");
 const savePrefs = () => {
+  if (isMiniMap) return;
   try {
     localStorage.setItem("ntl.prefs", JSON.stringify(prefs.peek()));
   } catch {
@@ -90,7 +93,7 @@ prefs.subscribe(() => {
   saveTimer = window.setTimeout(savePrefs, 250);
 });
 window.addEventListener("pagehide", savePrefs);
-if (isDesktop) {
+if (isDesktop && !isMiniMap) {
   // The desktop window zooms as a whole, map included, so everything stays sharp.
   const scale = computed(() => prefs.value.uiScale);
   effect(() => void shell("set_scale", { scale: scale.value }).catch(() => {}));

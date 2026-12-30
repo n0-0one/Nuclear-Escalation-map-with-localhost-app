@@ -257,3 +257,25 @@ fn reads_kills_from_every_kind_of_client() {
         assert_eq!(parse_kill(line, &pack), None, "{line}");
     }
 }
+
+#[test]
+fn another_blast_radius_costs_nothing() {
+    let (mut table, gone, marked) = ten_minutes_in();
+    let mut settings = table.engine.settings().clone();
+    settings.strike_radius_m += 1500.0;
+    table.engine.set_settings(settings);
+    assert_eq!((table.calls().0, table.calls().2), (gone, marked));
+}
+
+/// Joined late: what the feed says about the past did not just happen.
+#[test]
+fn old_kills_keep_their_time() {
+    let mut table = Table::sit_down(9);
+    while table.sim.t < 900.0 {
+        table.sim.step(0.4);
+    }
+    table.read = 0;
+    table.play(20.0, |_| {});
+    let oldest = table.engine.snapshot().suspects.iter().map(|s| s.ago_s).fold(0.0, f64::max);
+    assert!(oldest > 300.0, "the oldest open kill is {oldest} s old, after 15 minutes of battle");
+}

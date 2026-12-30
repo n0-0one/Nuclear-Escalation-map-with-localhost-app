@@ -155,8 +155,9 @@ fn uninstall_everything(
         return Err("Only the main window can uninstall the app.".into());
     }
     let places = places(&app, &state)?;
-    state.host.stop();
+    // The engine only stops once nothing can go wrong any more: after a failure the app stays usable.
     uninstall::run(&places)?;
+    state.host.stop();
     app.exit(0);
     Ok(())
 }

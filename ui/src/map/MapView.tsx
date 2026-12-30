@@ -1157,7 +1157,9 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
       }),
       effect(() => {
         const request = focusRequest.value;
-        if (request) flyTo(request.p[0], request.p[1], Math.max(cam.ppm, request.zoom ?? 0));
+        if (!request) return;
+        if (prefs.peek().follow) setPref({ follow: false }); // looking somewhere else ends "follow me"
+        flyTo(request.p[0], request.p[1], Math.max(cam.ppm, request.zoom ?? 0));
       }),
     ];
     return () => {
