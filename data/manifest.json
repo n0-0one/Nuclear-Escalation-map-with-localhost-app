@@ -40,8 +40,8 @@
  ],
  "files": {
   "core.json": {
-   "sha256": "b486a08e74e91c7e67664b04e421637b955858c1870618903cd09e9a9936d1ef",
-   "bytes": 269083
+   "sha256": "1dea85fed3d802fa98ae94a8c3b1a50f584cb1274612d577208144a93cd7f43f",
+   "bytes": 268974
   },
   "icons.json": {
    "sha256": "ff3279c105714efc182c469d642c21b47ea90f2060ed1d8730aa3e66ebde2871",
@@ -348,24 +348,24 @@
    "bytes": 10992
   },
   "units/photo_bal.webp": {
-   "sha256": "b92650053d50c37ea7893c9a7a623ded06fd859b08fbe810c6e5134121f2b358",
-   "bytes": 24142
+   "sha256": "379101a721d6280241ab5ed3ca5acc93c18a845c00c7ca1f1738a34640dd6be5",
+   "bytes": 17362
   },
   "units/photo_ford.webp": {
-   "sha256": "98ee9597be1296f8c9f9c55b184927fc673ecd3f048a0e1559e589f14b4a687a",
-   "bytes": 16804
+   "sha256": "ab9faf0fd2523cb2fa2e15f008eefd4d09ef32be95e7bb12e206d83c2208a9c3",
+   "bytes": 15410
   },
   "units/photo_fujian.webp": {
-   "sha256": "ebf1ac4ec8d94d8b9abe7fe026ec2eed808edea06bb465ef5ba0b2481c7d1245",
-   "bytes": 15876
+   "sha256": "c6ad2f5794e30a079471f64f98e59090c4b74fca23b410ba2a498a7e2fc3a84b",
+   "bytes": 17762
   },
   "units/photo_halsey.webp": {
-   "sha256": "ae8f440172ccadca3230307ced36083ec40fa2d455dfc19b483e667678f8047c",
-   "bytes": 17554
+   "sha256": "76ca9c110bc5899b75057b58bc4321f3fb6621e18638400969a8d45b04547223",
+   "bytes": 21300
   },
   "units/photo_harpoon.webp": {
-   "sha256": "bfdd39e88ae4ba0850ed187980a3b6fc4350a0ca110b9c49b4f67c933f442b87",
-   "bytes": 19670
+   "sha256": "334364acbb4a7d92d3f4ee2678b4e1ea8d93a15fd8e6d10ca6ccfceb06fa9965",
+   "bytes": 27430
   },
   "units/photo_iskander.webp": {
    "sha256": "5ac2abf6f8b36b7e0eda7d8961989734a5b638a0cfeefd67f1be142048b8fd33",
@@ -379,49 +379,49 @@
    "sha256": "6fd320ee10eeac08dd65904b24ec83804b2eae23598fbedd907ac484d717745c",
    "bytes": 22530
   },
-  "units/photo_m35.webp": {
-   "sha256": "1b1d0538af6d8042504a519755b3e1f36d3f5db980dadecaf33c2718a2bb142a",
-   "bytes": 30182
+  "units/photo_m35a2.webp": {
+   "sha256": "3cb0cfcd806cb16a57d1b605f158153077aaed7e355eb12915e62ce684611101",
+   "bytes": 22178
   },
   "units/photo_m49.webp": {
    "sha256": "ca924b5885287049afba13ef1116a028f68b8638034ddf6eb369417cdb7423a9",
    "bytes": 16070
   },
-  "units/photo_m923.webp": {
-   "sha256": "59141e2ef5c696759665f08bbb62b4a7c42587371cf01ea1b923a584334471bc",
-   "bytes": 23244
+  "units/photo_m939.webp": {
+   "sha256": "fdf85d8842739c1b7cd20bc8abff85d4f988efdf47848acc8283e992a7ffdeee",
+   "bytes": 36666
   },
   "units/photo_m978.webp": {
    "sha256": "c9c9614ed6f784ae4789de9d1bdc6d5f7b4ad027513ffdc40e1e6f1ad3acb08b",
    "bytes": 10522
   },
   "units/photo_nimitz.webp": {
-   "sha256": "08770eea9d271c2b96d5fb51644b52b4555dc5fada26f63b80440cf271e95b14",
-   "bytes": 30622
+   "sha256": "4f8a8c56e1c4d4189e7a14296b37b59d7cc9c07589336ef77519192da13d0a3b",
+   "bytes": 13540
   },
   "units/photo_perry.webp": {
-   "sha256": "459295db9c23261b280fdc4b7b2e300775c7cc14ba8e4f07c3b91e4ff63eec40",
-   "bytes": 32702
+   "sha256": "bf817ce011ffebdbb25820a255037205155ae513dde34c5f2f8e3f52056c67d4",
+   "bytes": 32954
   },
   "units/photo_rubezh.webp": {
-   "sha256": "9525a1a4df780979f8e82de98c439433f180bc99687568285a4fce6927baa063",
-   "bytes": 21600
+   "sha256": "0917f7747111f74ee22f1591ed66ace8b8c50c87ae3f5444045eecee575e9a20",
+   "bytes": 21586
   },
   "units/photo_type052d.webp": {
-   "sha256": "b7dd8865fd9b08fcac3e2a2b53309fb0b7a29f5243dadde61ea9c06d45a64604",
-   "bytes": 11444
+   "sha256": "d6bdcc0c854c6394b42bc764582d764da6244fc662eb7ad068874c7f281ed4e9",
+   "bytes": 13282
   },
   "units/photo_type054a.webp": {
-   "sha256": "d496b2d44def3f5c6acb9fd311f873215fa282ffb051ae5788a1c425d38155b6",
-   "bytes": 13230
+   "sha256": "5ce4edce3f477289211e15781a674937108e15d1bf943683bbe056b1b50ca09d",
+   "bytes": 28540
   },
   "units/photo_zil131.webp": {
    "sha256": "8d89830cb88d9a274ac21d72b0aae916c3b514e32518a9b63e9ed1a838e35283",
    "bytes": 30396
   },
-  "units/photo_zil131_fuel.webp": {
-   "sha256": "f7b2ff9ffd51701cf50177030d99e15e5dede041d8a15b1899d43c263bbe3a7e",
-   "bytes": 26366
+  "units/photo_zis6_fuel.webp": {
+   "sha256": "2c4dd9a1fe37a2b5a86f32fb360ff1df99867fd037a3dd87784b20a61b508001",
+   "bytes": 21464
   },
   "units/pzh_2000_germ.webp": {
    "sha256": "a61466271595fa0e0ba9a6949d96554a8a5a8c0cc9dbdd6d441297e3cb1c5b0a",
@@ -882,5 +882,5 @@
    "sha": "f65499df14c7435f2de482a024d796fcabea6d14"
   }
  ],
- "generated": "2026-12-30T20:50:46Z"
+ "generated": "2026-12-30T21:14:19Z"
 }

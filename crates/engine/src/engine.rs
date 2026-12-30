@@ -1193,12 +1193,15 @@ impl Engine {
             Aff::Enemy => "enemy",
             Aff::Unknown => "unknown",
         };
+        // The player's own marks are compared with the targets under them, so
+        // they get the same correction as the units' icons.
+        let shift = self.world.as_ref().map_or(V2(0.0, 0.0), |w| w.offset);
         let contacts = self
             .others
             .iter()
             .take(1500)
             .map(|o| ContactView {
-                p: o.p.round(),
+                p: if matches!(o.kind, "poi" | "aim") { o.p.sub(shift) } else { o.p }.round(),
                 dir: o.dir,
                 aff: aff_name(o.aff),
                 kind: o.kind,

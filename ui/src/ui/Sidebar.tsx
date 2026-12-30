@@ -3,9 +3,9 @@
 
 import { command } from "../transport";
 import { core, enemyTeam, eraIndex, focusOn, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, prefs, selected, setPref, siteName, siteStates, snapshot, variant, BUILDING_SLOT, type SiteState } from "../store";
-import type { Alert, Convoy, Cue, Snapshot, Variant } from "../types";
+import type { Alert, Convoy, Cue, Site, Snapshot, Variant } from "../types";
 import { bearing, clock, km, oclock, weaponLabel } from "./format";
-import { BuildingPicture, buildingIcon, convoyMakeup, Icon, MapSymbol, TEAM_NAME, UnitPicture, unitGroups } from "./shared";
+import { pictureCredit, BuildingPicture, buildingIcon, convoyMakeup, Icon, MapSymbol, TEAM_NAME, UnitPicture, unitGroups } from "./shared";
 
 const TABS = [["strike", "Strike"], ["defence", "Air defence"], ["convoys", "Convoys"], ["log", "Log"]] as const;
 
@@ -352,6 +352,18 @@ const ROLE_TEXT: Record<string, string> = {
   spaa: "Anti-aircraft", vehicle: "Vehicle", ship: "Ship",
 };
 
+const TYPE_TEXT: Record<string, string> = {
+  aircraft_carrier: "Aircraft carrier", cruiser: "Cruiser", destroyer: "Destroyer", frigate: "Frigate", corvette: "Corvette", boat: "Boat",
+  tank: "Tank", ifv: "Armoured vehicle", spaa: "Anti-aircraft", mlrs: "Rocket launcher", tbm: "Ballistic missile launcher",
+};
+/** What a unit is, in plain words. */
+function kindText(site: Site, role: string, type: string | undefined): string {
+  if (site.cat === "coastal" && type === "mlrs") return "Anti-ship missile launcher";
+  if (site.cat === "tbm" && type === "mlrs") return TYPE_TEXT.tbm;
+  if (role === "ship" || role === "vehicle") return TYPE_TEXT[type ?? ""] ?? ROLE_TEXT[role];
+  return ROLE_TEXT[role] ?? role.replace(/_/g, " ");
+}
+
 /** One vehicle under the pointer, at close zoom. */
 function UnitHoverCard({ siteIndex, slot, at, v }: { siteIndex: number; slot: number; at: { x: number; y: number }; v: Variant }) {
   const site = v.sites[siteIndex];
@@ -384,7 +396,7 @@ function UnitHoverCard({ siteIndex, slot, at, v }: { siteIndex: number; slot: nu
         <UnitPicture spec={spec} dead={dead} enemy={enemy} />
         <div class="unit-hover-text">
           <b class="hover-title">{(spec?.s ?? spec?.n ?? placement.u).replace(/"/g, "")}</b>
-          <span class="hover-sub">{ROLE_TEXT[placement.r ?? ""] ?? (placement.r ?? "").replace(/_/g, " ")}</span>
+          <span class="hover-sub">{kindText(site, placement.r ?? "", spec?.it)}</span>
           {spec?.s && spec.n !== spec.s && <span class="hover-sub dim full-name">{spec.n.replace(/"/g, "")}</span>}
           <span class="hover-sub dim">{siteName(site)}</span>
         </div>
@@ -397,7 +409,7 @@ function UnitHoverCard({ siteIndex, slot, at, v }: { siteIndex: number; slot: nu
         {player && (<><dt>From you</dt><dd>{km(Math.hypot(here[0] - player.p[0], here[1] - player.p[1]))} · {bearing((Math.atan2(here[0] - player.p[0], here[1] - player.p[1]) * 180) / Math.PI)}</dd></>)}
       </dl>
       {status && <span class={`unit-status ${dead ? "dead" : unit?.[2] ? "seen" : ""}`}>{status}{unit?.[3] != null && dead ? ` · ${unit[3] > 0 ? `may return in ${clock(unit[3])}` : "may be back"}` : ""}</span>}
-      {spec?.img_by && <span class="photo-by">Photo: {spec.img_by}</span>}
+      {spec?.img_by && <span class="photo-by">{pictureCredit(spec)}</span>}
     </div>
   );
 }

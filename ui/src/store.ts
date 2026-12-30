@@ -370,3 +370,42 @@ export function start() {
       .catch((e) => (loadError.value = `Map "${ref.name}" could not be loaded (${e.message}).`));
   });
 }
+
+/** How far the player's point of interest is from the enemy target it is closest to. */
+export interface Guide { site: number; name: string; p: [number, number]; right: number; up: number; dist: number; on: boolean }
+/** Farther away the point is on its way to somewhere else. */
+const GUIDE_M = 3000;
+const ON_TARGET_M = 15;
+export const guide = computed<Guide | null>(() => {
+  const s = live.value ? snapshot.value : null, v = variant.value, c = core.value;
+  const point = s?.contacts.find((x) => x.kind === "poi");
+  if (!v || !c || !point) return null;
+  const bit = eraIndex.value, states = siteStates.value, enemy = enemyTeam.value;
+  let best: Guide | null = null;
+  const look = (si: number, within: number) => {
+    const site = v.sites[si], state = states.get(si);
+    if (!state || state.owner !== enemy) return;
+    const consider = (p: [number, number], name: string) => {
+      const right = p[0] - point.p[0], up = p[1] - point.p[1], dist = Math.hypot(right, up);
+      if (dist < (best?.dist ?? within)) best = { site: si, name, p, right, up, dist, on: dist <= ON_TARGET_M };
+    };
+    site.units.forEach((u, slot) => {
+      if (!((u.e >> bit) & 1) || state.units.get(slot)?.[0] === "destroyed") return;
+      const spec = c.units[u.u];
+      // a ship is where it sails now
+      consider(state.ship?.p ?? u.p, (spec?.s ?? spec?.n ?? u.u).replace(/"/g, ""));
+    });
+    (site.bld ?? []).forEach((b, i) => {
+      if ((b.e >> bit) & 1 && state.buildings.get(i)?.[0] !== "destroyed") consider(b.p, c.buildings?.[b.u]?.n ?? "Building");
+    });
+  };
+  // a site the user clicked comes first, however far away the point still is
+  if (selected.value !== null && v.sites[selected.value]) look(selected.value, Infinity);
+  if (!best) v.sites.forEach((_, si) => look(si, GUIDE_M));
+  return best;
+});
+/** "→ 120 m  ↑ 45 m", as on the game's map: north is up. */
+export function steps(g: Guide): string {
+  const part = (value: number, plus: string, minus: string) => (Math.abs(value) < 3 ? "" : `${value > 0 ? plus : minus} ${Math.abs(value) < 1000 ? `${Math.round(Math.abs(value))} m` : `${(Math.abs(value) / 1000).toFixed(1)} km`}`);
+  return [part(g.right, "→", "←"), part(g.up, "↑", "↓")].filter(Boolean).join("  ");
+}

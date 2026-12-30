@@ -293,6 +293,29 @@ def pack_navmesh(mesh: dict) -> dict | None:
 
 # --------------------------------------------------------------------- units
 
+# Weapons the game itself has no name for, only an id.
+WEAPON_NAMES = {
+    "130mm_70_ak_130_naval_user_cannon": "130 mm AK-130 gun",
+    "152mm_9m311_naval_rocket_launcher": "9M311 missile launcher (Kortik)",
+    "23mm_2a14_user_cannon": "23 mm 2A14 cannon",
+    "370mm_i_hawk_rocket_launcher": "MIM-23B missile (I-HAWK)",
+    "370mm_mim_23a_hawk_rocket_launcher": "MIM-23A missile (HAWK)",
+    "400mm_buk_9m38_early_rocket_launcher": "9M38 missile (Buk)",
+    "400mm_buk_9m38_rocket_launcher": "9M38 missile (Buk-M1)",
+    "40mm_m2_user_cannon": "40 mm M2 cannon",
+    "410mm_patriot_mim_104_rocket_launcher": "MIM-104 missile (Patriot)",
+    "508mm_s300ps_5v55_rocket_launcher": "5V55 missile (S-300PS)",
+    "557mm_mgm_52_rocket_launcher": "MGM-52 missile (Lance)",
+    "57mm_s_68_user_cannon": "57 mm S-68 cannon",
+    "610mm_atacms_rocket_launcher": "ATACMS missile",
+    "650mm_9k79_rocket_launcher": "9K79 missile (Tochka)",
+    "7_62mm_pkt_user_machinegun": "7.62 mm PKT machine gun",
+    "920mm_9k720_m_rocket_launcher": "9K720 missile (Iskander-M)",
+    "rocket_3c90_uragan_naval_rocket_launcher": "3S90 missile launcher (Uragan)",
+    "rocket_mk13_ai_naval_rocket_launcher": "Mk.13 missile launcher",
+}
+
+
 def pack_unit(spec: dict, names: list | None, weapon_names: dict) -> dict:
     sensors = spec.get("sensors") or {}
 
@@ -303,7 +326,8 @@ def pack_unit(spec: dict, names: list | None, weapon_names: dict) -> dict:
 
     weapons = []
     for weapon in spec.get("weapons") or []:
-        entry = {"n": weapon_names.get(weapon.get("name"), weapon.get("name", ""))}
+        name = weapon.get("name", "")
+        entry = {"n": WEAPON_NAMES.get(name) or weapon_names.get(name, name)}
         for source, target in (("ammo", "ammo"), ("minimum", "min"), ("effective_maximum", "max"),
                                ("guidance", "g"), ("reload_seconds", "rl")):
             if weapon.get(source) not in (None, 0, ""):
@@ -500,9 +524,9 @@ PROPER_NAMES = {
 def pack_unit_art(units: dict[str, dict], specs: dict, source: Path | None, dm: Datamine, out: Path) -> None:
     """Gives every unit a picture: ``units[id]["img"]`` names a file in ``units/``.
 
-    In order: the reference project's vehicle art, the game's own small
-    vehicle icon from the datamine, and last a plain stand-in drawing of the
-    unit's class.
+    In order: the pictures listed in ``photos/photos.json``, the reference
+    project's vehicle art, the game's own small vehicle icon from the datamine,
+    and last a plain stand-in drawing of the unit's class.
     """
     from PIL import Image, ImageDraw
 
@@ -520,6 +544,8 @@ def pack_unit_art(units: dict[str, dict], specs: dict, source: Path | None, dm: 
         image.thumbnail((360, 360), Image.LANCZOS)
         image.save(target, "WEBP", quality=72, method=6)
 
+    for path in out.glob("photo_*.webp"):
+        path.unlink()  # copied again below; other pictures stay for units that come back later
     for unit_id, unit in units.items():
         base = unit_id.rsplit("/", 1)[-1].lower()
         model = unit["model"].lower()
@@ -537,12 +563,14 @@ def pack_unit_art(units: dict[str, dict], specs: dict, source: Path | None, dm: 
             unit["n"] = PROPER_NAMES[base]  # the game only has a working title such as "zis5_tent_a"
         photo = photos.get(base)
         if photo:
-            # The game has no picture: a freely licensed photograph of the real vehicle.
+            # The game's files have no picture of it: a screenshot from the game, or,
+            # as long as there is none, a photograph of the real vehicle.
             picture = HERE / "photos" / f"{photo['file']}.webp"
             shutil.copyfile(picture, out / f"photo_{photo['file']}.webp")
             unit["img"] = f"photo_{photo['file']}"
-            shows = f"{photo['shows']}, " if photo.get("shows") else ""  # a sister model
-            unit["img_by"] = f"{shows}{photo['author']}, {photo['licence']}"
+            unit["img_by"] = ", ".join(photo[key] for key in ("shows", "author", "licence") if photo.get(key))
+            if photo.get("game"):
+                unit["img_game"] = 1
             continue
         if not target.exists():
             portrait = portraits.get(model) or portraits.get(base)

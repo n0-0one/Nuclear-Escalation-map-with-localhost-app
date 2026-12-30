@@ -9,6 +9,8 @@ export interface UnitSpec {
   n: string; s?: string; icon: string; type: string; model: string; img?: string; img_generic?: boolean;
   /** The picture is a photograph of the real vehicle: who took it, and its licence. */
   img_by?: string;
+  /** The picture is a screenshot from the game, not a photograph of the real vehicle. */
+  img_game?: 1;
   /** Map symbol type (sam, tank, truck, ...) and the game's tech-tree picture, if any. */
   it?: string; slot?: string;
   det?: number; trk?: number; eng?: number; ai_eng?: number; gun?: number; kph?: number; w?: Weapon[];

@@ -314,13 +314,23 @@ fn finds_the_side_when_the_usual_clues_are_missing() {
 fn reports_the_players_own_marks() {
     let pack = pack();
     let mut sim = Sim::new(pack.clone(), 2, 1, 2, 2, 77);
+    sim.aiming_points = true;
+    sim.position_error_m = 30.0;
     let mut engine = Engine::new(pack.clone());
-    run(&mut sim, &mut engine, 10.0, |_, _| {});
+    // long enough for the last correction of the mark
+    run(&mut sim, &mut engine, 40.0, |_, _| {});
     let snapshot = engine.snapshot();
-    assert_eq!(
-        snapshot.contacts.iter().filter(|c| c.kind == "poi").count(),
-        1
-    );
+    let marks: Vec<_> = snapshot.contacts.iter().filter(|c| c.kind == "poi").collect();
+    assert_eq!(marks.len(), 1);
+    // everything on the game's map is 30 m off in this battle, the mark too: it
+    // still has to be shown on the target it was put on
+    let nearest = sim
+        .units
+        .iter()
+        .filter(|u| u.team != 2 && u.alive)
+        .map(|u| u.pos.dist(marks[0].p))
+        .fold(f64::INFINITY, f64::min);
+    assert!(nearest < 15.0, "{nearest} m from the target");
     assert_eq!(
         snapshot.contacts.iter().filter(|c| c.kind == "aim").count(),
         4

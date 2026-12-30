@@ -249,6 +249,7 @@ b { font-weight: 600; }
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.42); display: grid; place-items: center; z-index: 50; }
 .dialog { width: min(540px, 92vw); max-height: 86vh; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
 .dialog header { display: flex; justify-content: space-between; align-items: center; padding: 14px 14px 10px 20px; }
+.dialog.material { background: #232326; }
 .dialog h2 { font-size: 20px; font-weight: 700; }
 .dialog-body { overflow-y: auto; padding: 0 14px 18px; user-select: text; scrollbar-width: thin; scrollbar-color: var(--fill-2) transparent; }
 .dialog h3 { font-size: 13px; font-weight: 600; color: var(--ink-3); padding: 16px 6px 6px; }
@@ -327,18 +328,22 @@ b { font-weight: 600; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .update:not(:disabled):not(.failed), .update .spin { animation: none; } }
 
-.top-chips { position: absolute; left: 50%; top: 62px; transform: translateX(-50%); z-index: 15; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
-.threat, .crowd { height: 34px; padding: 0 16px; border-radius: 17px; display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+.top-chips { position: absolute; left: 50%; top: 62px; width: max-content; max-width: calc(100% - 24px); transform: translateX(-50%); z-index: 15; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; pointer-events: none; }
+.threat, .crowd, .guide { height: 34px; padding: 0 16px; border-radius: 17px; display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 13.5px; white-space: nowrap; }
 .threat { color: #fff; background: rgba(255, 69, 58, 0.88); border-color: transparent; pointer-events: none; }
 .crowd { color: #1c1c1e; background: rgba(255, 179, 64, 0.92); border-color: transparent; pointer-events: auto; cursor: pointer; font-family: inherit; }
 .crowd:hover { background: rgba(255, 190, 90, 1); }
+.guide { color: #10212b; background: rgba(100, 210, 255, 0.94); border-color: transparent; pointer-events: auto; cursor: pointer; font-family: inherit; }
+.guide.on { background: rgba(50, 215, 75, 0.94); }
+.guide i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; }
+.guide b { font-size: 15px; font-variant-numeric: tabular-nums; white-space: pre; }
 .crowd i { width: 8px; height: 8px; border-radius: 50%; background: #1c1c1e; animation: pulse 1.6s steps(6) infinite; }
 .threat i { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: pulse 1.6s steps(6) infinite; }
 @keyframes pulse { 50% { opacity: 0.35; } }
 @media (max-width: 1640px) { .top-chips { top: 108px; } }
 /* with the side panel open, stay in the middle of the map that is left */
 .app:has(.side) .top-chips { left: calc((100% - var(--side) - 12px) / 2); max-width: calc(100% - var(--side) - 36px); }
-.app:has(.side) :is(.threat, .crowd) { max-width: 100%; }
+.app:has(.side) :is(.threat, .crowd, .guide) { max-width: 100%; }
 
 .row-info { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; }
 .row-info span { display: grid; }

@@ -4,7 +4,7 @@
 import { signal } from "@preact/signals";
 import { applySettings, core, FILTERS, isLive, pickFilter, prefs, setPref, settings, snapshot, toggleLayer, view, level } from "../store";
 import { coverStats, terrainReady } from "../map/cover";
-import { crowds, focusOn, variant, siteName } from "../store";
+import { crowds, focusOn, guide, siteName, steps, variant } from "../store";
 import { km } from "./format";
 import { appUpdate, installUpdate } from "./updates";
 import { br, clock } from "./format";
@@ -197,13 +197,13 @@ function LayersPopover() {
   );
 }
 
-/** Chips at the top of the map: red while inside enemy air defence, amber for a crowd of enemy vehicles. */
+/** Chips at the top of the map: red while inside enemy air defence, blue for the point of interest near a target, amber for a crowd of enemy vehicles. */
 function ThreatChip() {
   const s = snapshot.value, v = variant.value;
   if (!s || !v || !isLive.value) return null;
   const threats = s.cues.filter((cue) => cue.inside);
-  const crowd = crowds.value[0];
-  if (!threats.length && !crowd) return null;
+  const crowd = crowds.value[0], aim = guide.value;
+  if (!threats.length && !crowd && !aim) return null;
   const nearest = threats[0];
   const away = crowd && s.player ? ` · ${km(Math.hypot(crowd.p[0] - s.player.p[0], crowd.p[1] - s.player.p[1]))}` : "";
   return (
@@ -211,15 +211,22 @@ function ThreatChip() {
       {nearest && (
         <div class="threat material">
           <i />
-          Inside the reach of {siteName(v.sites[nearest.site])} · {km(nearest.dist_m)}
-          {threats.length > 1 ? ` and ${threats.length - 1} more` : ""}
+          In range of {siteName(v.sites[nearest.site])} · {km(nearest.dist_m)}
+          {threats.length > 1 ? ` · +${threats.length - 1}` : ""}
         </div>
       )}
-      {crowd && (
-        <button class="crowd material" title="Show it on the map" onClick={() => focusOn(crowd.p, 0.03)}>
+      {aim && (
+        <button class={`guide material ${aim.on ? "on" : ""}`} title="How far your point of interest is from this target. Click to see it close up; click a site to choose another target." onClick={() => focusOn(aim.p, 0.5)}>
           <i />
-          {crowd.count} enemy vehicles in one place · {crowd.site !== null ? siteName(v.sites[crowd.site]) : "on the road"}{away}
-          {crowds.value.length > 1 ? ` and ${crowds.value.length - 1} more` : ""}
+          {aim.on ? "On target" : <><span>Move your point</span><b>{steps(aim)}</b></>}
+          <span>{aim.name} · {siteName(v.sites[aim.site])}</span>
+        </button>
+      )}
+      {crowd && (
+        <button class="crowd material" title="Many enemy vehicles in one place: worth a nuclear strike. Click to see it on the map." onClick={() => focusOn(crowd.p, 0.03)}>
+          <i />
+          {crowd.count} vehicles together · {crowd.site !== null ? siteName(v.sites[crowd.site]) : "on the road"}{away}
+          {crowds.value.length > 1 ? ` · +${crowds.value.length - 1}` : ""}
         </button>
       )}
     </div>

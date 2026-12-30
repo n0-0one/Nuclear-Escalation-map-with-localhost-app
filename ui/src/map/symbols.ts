@@ -9,6 +9,7 @@ export const COLOR = {
   amber: "#ff9f0a",
   poi: "#64d2ff",
   aim: "#ffd60a",
+  hit: "#32d74b",
   ink: "#f2f2f7",
   dim: "#8e8e93",
   panel: "#1c1c1e",

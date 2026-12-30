@@ -143,8 +143,10 @@ pub struct Sim {
     pub position_error_m: f64,
     /// Multiplies every sensor range (lower = fewer enemies on the map).
     pub sensor_scale: f64,
-    /// Add point-of-interest and aiming-point marks to the map.
+    /// The player's point of interest is on the map.
     pub player_marks: bool,
+    /// Yellow aiming points too. The real game keeps them to itself as far as we know.
+    pub aiming_points: bool,
     pub buildings: Buildings,
     /// Longest time a unit in sensor range takes to be spotted.
     pub spot_delay_s: f64,
@@ -378,6 +380,7 @@ impl Sim {
             position_error_m: 0.0,
             sensor_scale: 1.0,
             player_marks: true,
+            aiming_points: false,
             buildings: Buildings::Detected,
             spot_delay_s: 0.0,
             blind_chance: 0.0,
@@ -389,6 +392,20 @@ impl Sim {
             rng,
             pack,
         }
+    }
+
+    /// The player marks the nearest standing SAM unit on the game's map and
+    /// corrects the mark a few times until it sits on the target.
+    fn point_of_interest(&self, var: &crate::pack::Variant, player: V2) -> Option<V2> {
+        let target = self
+            .units
+            .iter()
+            .filter(|u| u.team != self.my_team && u.alive && !u.building && var.sites[u.site as usize].cat.ends_with("_sam"))
+            .min_by(|a, b| a.pos.dist(player).total_cmp(&b.pos.dist(player)))?;
+        const TRIES: [(f64, f64); 5] = [(-170.0, 95.0), (60.0, 80.0), (35.0, -20.0), (-6.0, 4.0), (-6.0, 4.0)];
+        let (dx, dz) = TRIES[(self.t / 9.0) as usize % TRIES.len()];
+        let shift = V2(0.87, 0.5).scale(self.position_error_m);
+        Some(target.pos.add(V2(dx, dz)).add(shift))
     }
 
     pub fn player(&self) -> (V2, V2) {
@@ -763,13 +780,14 @@ impl Sim {
                     objects.push(json!({"type":"aircraft","color":colour(plane.team),"color[]":rgb(plane.team),"blink":0,"icon":"Fighter","icon_bg":"none","x":x,"y":y,"dx":dir.0,"dy":-dir.1}));
                 }
                 if self.player_marks {
-                    let enemy_sites: Vec<V2> = var.sites.iter().filter(|s| s.team != self.my_team && s.is_air_defence()).map(|s| s.p).collect();
-                    if let Some(first) = enemy_sites.first() {
-                        let (x, y) = frame.to_norm(*first);
-                        objects.push(json!({"type":"point_of_interest","color":"#ff0000","color[]":[255,0,0],"blink":0,"icon":"none","icon_bg":"none","x":x,"y":y}));
+                    if let Some(p) = self.point_of_interest(var, player) {
+                        let (x, y) = frame.to_norm(p);
+                        objects.push(json!({"type":"point_of_interest","color":"#fa0C00","color[]":[250,12,0],"blink":0,"icon":"point_of_interest","icon_bg":"none","x":x,"y":y}));
                     }
-                    for site in enemy_sites.iter().skip(1).take(4) {
-                        let (x, y) = frame.to_norm(*site);
+                }
+                if self.aiming_points {
+                    for site in var.sites.iter().filter(|s| s.team != self.my_team && s.is_air_defence()).skip(1).take(4) {
+                        let (x, y) = frame.to_norm(site.p);
                         objects.push(json!({"type":"aiming_point","color":"#ffd200","color[]":[255,210,0],"blink":0,"icon":"none","icon_bg":"none","x":x,"y":y}));
                     }
                 }

@@ -105,6 +105,11 @@ export function MapSymbol({ type, enemy, dead, size = 26 }: { type: string; enem
   return <img class={`symbol ${style}`} src={src} alt="" width={size} height={size} draggable={false} />;
 }
 
+/** Where a unit's picture comes from, for the ones that are not the game's own artwork. */
+export function pictureCredit(spec: UnitSpec | undefined): string | undefined {
+  return spec?.img_by && `${spec.img_game ? "Picture from the game" : "Photo of the real vehicle"}: ${spec.img_by}`;
+}
+
 /**
  * A unit's picture: vehicle artwork when the game has some, otherwise the
  * game's tech-tree icon, otherwise its map symbol.
@@ -115,7 +120,7 @@ export function UnitPicture({ spec, dead, enemy = true }: { spec: UnitSpec | und
   // a plain drawing of the unit's class when the game has no picture of it
   const drawing = !art && !slot && spec?.img ? packUrl(`units/${spec.img}.webp`) : null;
   return (
-    <span class={`pic ${dead ? "dead" : ""} ${art || drawing ? "" : "small"} ${drawing ? "generic" : ""} ${spec?.img_by ? "photo" : ""}`} title={spec?.img_by ? `Photo: ${spec.img_by}` : undefined}>
+    <span class={`pic ${dead ? "dead" : ""} ${art || drawing ? "" : "small"} ${drawing ? "generic" : ""} ${spec?.img_by ? "photo" : ""}`} title={pictureCredit(spec)}>
       {(art || drawing) && <img src={(art || drawing)!} alt="" loading="lazy" draggable={false} />}
       {slot && <img src={slot} alt="" loading="lazy" draggable={false} />}
       {!art && !slot && !drawing && <MapSymbol type={spec?.it ?? "tank"} enemy={enemy} dead={dead} size={30} />}

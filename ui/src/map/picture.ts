@@ -36,6 +36,14 @@ export async function loadPicture(l: Level): Promise<Picture | null> {
   return { id: l.id, src, copies };
 }
 
+/** One small copy of the picture, for the mini map. */
+export async function loadSmallPicture(l: Level, width: number): Promise<ImageBitmap | null> {
+  const src = pictureSource(l);
+  if (!src) return null;
+  const file = await (await fetch(l.image_url ?? packUrl(`levels/${src}`))).blob();
+  return createImageBitmap(file, { resizeWidth: width, resizeHeight: width, resizeQuality: "high" });
+}
+
 /**
  * Puts the picture where the map is now (window pixels) and shows the copy that
  * fits this zoom best: never shrunk to less than half, so fine lines stay clean.

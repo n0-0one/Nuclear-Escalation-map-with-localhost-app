@@ -46,6 +46,9 @@ jobs:
         working-directory: ui
       - run: npm run build
         working-directory: ui
+      - name: Test the map's geometry
+        run: node --test "test/*.test.ts"
+        working-directory: ui
 
   windows:
     name: Windows app
@@ -79,6 +82,8 @@ jobs:
       - name: Build the installer
         working-directory: desktop
         run: npx --yes @tauri-apps/cli@2 build
+      - name: Test the app's own parts (updates, uninstalling)
+        run: cargo test --release -p ntl-desktop --features custom-protocol
       - name: Start-up check
         shell: pwsh
         run: |
@@ -121,6 +126,17 @@ jobs:
           if ($again.Id -contains $running.Id) { throw "The old app was still running after the update." }
           Write-Host "The app was restarted after the update."
           $again | Stop-Process -Force -ErrorAction SilentlyContinue
+      - name: Use the installed app, then uninstall it from its settings
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          npm install --no-save --no-package-lock --prefix tools playwright-core@1.55 | Out-Null
+          Push-Location tools
+          $exe = (Get-ChildItem (Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live") -Filter *.exe | Where-Object { $_.Name -ne "uninstall.exe" } | Select-Object -First 1).FullName
+          node try-windows-app.mjs $exe ../out/screenshots --uninstall
+          if ($LASTEXITCODE -ne 0) { throw "The installed app did not pass." }
+          Pop-Location
+          ./tools/find-traces.ps1
       - name: Collect the downloads
         shell: bash
         run: |
@@ -131,6 +147,28 @@ jobs:
           cp NOTICE.md README.md out/portable/Nuclear-Thunder-Live/
           (cd out/portable && 7z a -tzip ../Nuclear-Thunder-Live-Portable.zip Nuclear-Thunder-Live > /dev/null)
           (cd out && sha256sum Nuclear-Thunder-Live-Setup.exe Nuclear-Thunder-Live-Portable.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: The same with the portable copy, unpacked next to someone's own files
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $place = Join-Path $env:USERPROFILE "Downloads\my things"
+          New-Item -ItemType Directory -Force $place | Out-Null
+          Expand-Archive out/Nuclear-Thunder-Live-Portable.zip $place
+          Set-Content (Join-Path $place "holiday.txt") "mine"
+          $folder = Join-Path $place "Nuclear-Thunder-Live"
+          Push-Location tools
+          node try-windows-app.mjs (Join-Path $folder "Nuclear-Thunder-Live.exe") ../out/screenshots --uninstall
+          if ($LASTEXITCODE -ne 0) { throw "The portable app did not pass." }
+          Pop-Location
+          ./tools/find-traces.ps1
+          if (-not (Test-Path (Join-Path $place "holiday.txt"))) { throw "Uninstalling deleted a file that is not the app's." }
+          Write-Host "The other file in that folder is still there."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: out/screenshots
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: nuclear-thunder-live-windows

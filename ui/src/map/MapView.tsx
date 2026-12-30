@@ -7,7 +7,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import { effect } from "@preact/signals";
 import { packJson } from "../transport";
-import { convoysShown, core, crowds, enemyTeam, eraIndex, focusOn, focusRequest, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, level, prefs, selected, setPref, siteName, siteShown, siteStates, snapshot, variant, viewVariant } from "../store";
+import { convoysShown, core, crowds, enemyTeam, eraIndex, focusOn, focusRequest, guide, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, level, prefs, selected, setPref, siteName, siteShown, siteStates, snapshot, variant, viewVariant } from "../store";
 import { buildingIcon, iconBitmap, iconVersion, loadIcons, SITE_ICON } from "./icons";
 import type { Level, RoadLines, Site, V2 } from "../types";
 import { spread, type Item } from "./spread";
@@ -782,8 +782,25 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
         if (contact.kind === "aim" || contact.kind === "poi") {
           // The player's own marks. Aiming points look like the point of interest,
           // in the game's yellow and numbered in the order the game lists them.
-          const aim = contact.kind === "aim", tint = aim ? COLOR.aim : COLOR.poi;
+          const aim = contact.kind === "aim", near = aim ? null : guide.value;
+          const tint = aim ? COLOR.aim : near?.on ? COLOR.hit : COLOR.poi;
           if (aim) aimNumber += 1;
+          if (near) {
+            // from the point to the target it is closest to
+            const tx = lx(near.p[0]), ty = ly(near.p[1]), gap = Math.hypot(tx - px, ty - py);
+            if (gap > 34) {
+              ctx.beginPath();
+              ctx.moveTo(px + ((tx - px) / gap) * 28, py + ((ty - py) / gap) * 28);
+              ctx.lineTo(tx, ty);
+              ctx.strokeStyle = tint;
+              ctx.lineWidth = 2;
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(tx, ty, 4, 0, TURN);
+              ctx.fillStyle = tint;
+              ctx.fill();
+            }
+          }
           if (!aim && snap.player) {
             ctx.beginPath();
             ctx.moveTo(lx(snap.player.p[0]), ly(snap.player.p[1]));
@@ -827,6 +844,8 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
             ctx.fillStyle = "#1c1c1e";
             ctx.fillText(String(aimNumber), px + 15, py - 14.5);
           }
+          // close up, text would cover the vehicles under the mark; the chip at the top says how far to move it
+          if (detail) continue;
           if (snap.player) label(ctx, `${(Math.hypot(contact.p[0] - snap.player.p[0], contact.p[1] - snap.player.p[1]) / 1000).toFixed(1)} km`, px, py + 31, tint, 12);
           continue;
         }
