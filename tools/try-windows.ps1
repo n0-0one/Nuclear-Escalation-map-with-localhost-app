@@ -51,6 +51,15 @@ switch ($What) {
     if ($again.Id -contains $running.Id) { throw "The old app was still running after the update." }
     Write-Host "The app was restarted after the update."
     $again | Stop-Process -Force -ErrorAction SilentlyContinue
+    # The same when the app has only just been started and is still opening its window.
+    # If it crashed on being closed, find-traces.ps1 would find the crash dump below.
+    foreach ($seconds in 1, 2, 4) {
+      Start-Process -FilePath $exe
+      Start-Sleep -Seconds $seconds
+      Run-Setup @("/S", "/UPDATE", "/R")
+      Start-Sleep -Seconds 1
+      Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Stop-Process -Force
+    }
     Start-Sleep -Seconds 3
     Try-App $exe @("--restarts", "8")
     Try-App $exe @("--use", "--uninstall")

@@ -170,6 +170,24 @@ impl Windows {
     }
 }
 
+/// Windows, when it shuts down, and the installer of a new version ask the app to
+/// close. The window library (tao) cannot do that in the moment it is opening a
+/// window and would crash instead, with this message.
+fn asked_to_close(crash: &str) -> bool {
+    crash.contains("event handler is re-entrant")
+}
+
+/// Closes the app without tidying up, which is not possible in the middle of opening a window.
+fn close_at_once() -> ! {
+    #[cfg(windows)]
+    // SAFETY: ends this very process
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0)
+}
+
 /// "2026-12-31 08:15:02", in UTC.
 fn utc_now() -> String {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -190,6 +208,9 @@ fn utc_now() -> String {
 pub fn write_down_crashes(app: &AppHandle) {
     let (app, usual) = (app.clone(), std::panic::take_hook());
     std::panic::set_hook(Box::new(move |crash| {
+        if asked_to_close(&crash.to_string()) {
+            close_at_once();
+        }
         if let Some(state) = app.try_state::<App>() {
             state.windows.note(&format!("Crash: {crash}"));
         }
@@ -541,6 +562,12 @@ mod tests {
         set(40);
         windows.sign_of_life("main");
         assert_eq!(windows.state.lock().unwrap().tries, 0);
+    }
+
+    #[test]
+    fn a_request_to_close_is_not_a_crash() {
+        assert!(asked_to_close("panicked at runner.rs:246:17:\neither event handler is re-entrant (likely), or no event handler is registered (very unlikely)"));
+        assert!(!asked_to_close("panicked at main.rs:1:1:\ncalled `Option::unwrap()` on a `None` value"));
     }
 
     #[test]

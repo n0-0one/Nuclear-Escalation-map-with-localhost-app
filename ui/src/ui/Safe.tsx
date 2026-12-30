@@ -4,7 +4,7 @@
 import { Component, type ComponentChildren } from "preact";
 import { reportProblem } from "../health";
 
-interface Props { name: string; children: ComponentChildren }
+interface Props { name: string; /** This is the whole window: when it keeps failing, the page is loaded again. */ all?: boolean; children: ComponentChildren }
 
 export class Safe extends Component<Props, { failed: boolean }> {
   state = { failed: false };
@@ -18,6 +18,7 @@ export class Safe extends Component<Props, { failed: boolean }> {
     const now = Date.now();
     this.times = now - this.last < 10_000 ? this.times + 1 : 0;
     this.last = now;
+    if (this.props.all && this.times > 4) location.reload();
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.setState({ failed: false }), Math.min(5000, 250 * 2 ** this.times));
     this.setState({ failed: true });
