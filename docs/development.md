@@ -20,7 +20,14 @@ Rust (stable), Node.js 22, and for the Windows app the Visual Studio C++ build t
 cargo test --release -p ntl-engine
 ```
 
-This plays simulated battles on every map, side and BR bracket and checks the engine's picture against what really happened in the simulation.
+This plays simulated battles on every map, side and BR bracket and checks the engine's picture against what really happened in the simulation. It also covers what the real game does and a simulation does not by itself: lost answers, "no map" in the middle of a battle, coming back to a battle, a restarted game.
+
+```bash
+cargo test --release -p ntl-desktop --features custom-protocol
+cd ui && node --test "test/*.test.ts"
+```
+
+The first checks updating and uninstalling, the second the map's geometry. On every push the build also installs the finished app on a clean Windows, uses it like a person would (`tools/try-windows-app.mjs`), uninstalls it from its own settings and looks for anything left behind (`tools/find-traces.ps1`). The pictures it takes are attached to the run as `windows-screenshots`.
 
 ## Run in a browser (no game needed)
 
@@ -38,4 +45,4 @@ cd ui && npm ci && npm run build && cd ../desktop
 npx @tauri-apps/cli@2 build
 ```
 
-The installer is written to `target/release/bundle/nsis/`. To publish a release, run the **Build and test** workflow from the Actions tab and type the version tag (for example `v2.0.1`) into the *release* box, or push a tag that starts with `v`. The release gets the installer, a portable ZIP and checksums.
+The installer is written to `target/release/bundle/nsis/`. To publish a release, run the **Build and test** workflow from the Actions tab and type the version tag (for example `v2.0.1`) into the *release* box, or push a tag that starts with `v`. The release gets the installer, a portable ZIP, checksums and a signed statement about how they were built.

@@ -35,9 +35,16 @@ async function removeEverything() {
   }
 }
 
+/** Closes the dialog, unless the app is already being removed. Says whether it was open. */
+export function cancelUninstall(): boolean {
+  const was = open.value;
+  if (!busy.value) open.value = false;
+  return was;
+}
+
 export function UninstallDialog() {
   if (!open.value) return null;
-  const close = () => !busy.value && (open.value = false);
+  const close = () => void cancelUninstall();
   const list = items.value;
   const total = list?.reduce((sum, item) => sum + item.bytes, 0) ?? 0;
   return (

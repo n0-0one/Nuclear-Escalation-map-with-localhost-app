@@ -19,7 +19,11 @@ function Find-Registry {
   foreach ($word in "Nuclear Thunder Live", "nuclear-thunder-live", "n0-0one") {
     & reg.exe query HKCU\Software /f $word /s 2>$null | Where-Object { $_ -match "^HKEY_" -or $_ -match $name }
   }
-  & reg.exe query HKLM\Software /f "Nuclear Thunder Live" /s 2>$null | Where-Object { $_ -match "^HKEY_" -or $_ -match $name }
+  # the app installs for one user only; these are the places a program for everybody would use
+  foreach ($key in "HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall", "HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", "HKLM\Software\Classes\Applications") {
+    & reg.exe query $key /f "Nuclear Thunder Live" /s 2>$null | Where-Object { $_ -match "^HKEY_" -or $_ -match $name }
+  }
+  & reg.exe query "HKLM\Software\n0-0one" /s 2>$null
 }
 
 # the app removes the last things a moment after it has closed

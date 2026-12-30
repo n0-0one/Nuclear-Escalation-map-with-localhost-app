@@ -106,16 +106,18 @@ async function copyDiagnostics() {
   }
 }
 
+export function closeSettings() {
+  settingsOpen.value = false;
+  diagText.value = null;
+  message.value = "";
+}
+
 export function SettingsDialog() {
   if (!settingsOpen.value) return null;
   const s = snapshot.value, c = core.value, m = manifest.value, v = view.value;
   if (!s || !c) return null;
   if (isDesktop && !appInfo.value) shell<AppInfo>("app_info").then((info) => (appInfo.value = info)).catch(() => {});
-  const close = () => {
-    settingsOpen.value = false;
-    diagText.value = null;
-    message.value = "";
-  };
+  const close = closeSettings;
   const startDemo = () => command("demo_start", { level: v.level, variant: v.variant, era: v.era, team: v.team, speed: 1 }).then(close);
   const checkUpdate = async () => {
     message.value = "Checking…";

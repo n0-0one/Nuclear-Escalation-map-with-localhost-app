@@ -3,13 +3,13 @@ import { useEffect } from "preact/hooks";
 import { MapView } from "./map/MapView";
 import { level, loadError, notice, noticeRestart, prefs, snapshot } from "./store";
 import { isDesktop, shell } from "./transport";
-import { Bar, openPopover, ThreatChip } from "./ui/Bar";
+import { Bar, openPopover, settingsOpen, ThreatChip } from "./ui/Bar";
 import { startUpdateChecks } from "./ui/updates";
 import { FILTERS, pickFilter, selected, setPref } from "./store";
-import { SettingsDialog } from "./ui/Settings";
-import { announceUpdate, Changelog } from "./ui/Changelog";
+import { closeSettings, SettingsDialog } from "./ui/Settings";
+import { announceUpdate, Changelog, changelogOpen } from "./ui/Changelog";
 import { HoverCard, Sidebar } from "./ui/Sidebar";
-import { UninstallDialog } from "./ui/Uninstall";
+import { cancelUninstall, UninstallDialog } from "./ui/Uninstall";
 
 const cursor = signal<[number, number] | null>(null);
 
@@ -65,6 +65,11 @@ function useShortcuts() {
         const step = event.key === "0" ? 0 : event.key === "-" || event.key === "_" ? -0.1 : 0.1;
         setPref({ uiScale: step ? Math.min(2, Math.max(0.7, Math.round((prefs.value.uiScale + step) * 10) / 10)) : 1 });
         event.preventDefault();
+        return;
+      }
+      if (event.key === "Escape" && (settingsOpen.value || changelogOpen.value || cancelUninstall())) {
+        changelogOpen.value = false;
+        closeSettings();
         return;
       }
       if (target.closest("input, textarea, select") || event.altKey || event.ctrlKey || event.metaKey) return;
