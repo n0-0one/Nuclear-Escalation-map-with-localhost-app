@@ -9,7 +9,7 @@ Fixes go into a new release; the app offers it by itself. Only the newest versio
 ## What the app can do
 
 - **Reads** `http://127.0.0.1:8111`, the page War Thunder serves on the same computer.
-- **Downloads** map data from `raw.githubusercontent.com` and new versions from `github.com`, over HTTPS only. A new version is only installed when it comes from a release of this repository's owner and matches the SHA-256 published with it. Map data is only used when every file matches the checksum in its list.
+- **Downloads** map data from `raw.githubusercontent.com` and new versions from `github.com`, over HTTPS only. A new version is only installed when it comes from a release of this repository's owner and matches the SHA-256 published with it. Map data is only used when every file matches the checksum in its list. The installer fetches Microsoft WebView2 from Microsoft if Windows does not have it yet.
 - **Writes** only to its own folders (listed in the [user guide](docs/guide.md#folders)), its shortcuts and its entry in the list of installed apps.
 - **Does not** run as administrator, open network ports, read or change the game's files or memory, or simulate keys and mouse clicks.
 - Its window shows only files that come with the app; the content security policy blocks scripts and connections to anywhere else.
