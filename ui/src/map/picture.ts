@@ -2,10 +2,11 @@
 // size and is moved and scaled by the graphics card, so dragging and zooming
 // never has to redraw it.
 
+import { shortOfMemory } from "../health";
 import { packUrl } from "../transport";
 import type { Level } from "../types";
 
-export interface Picture { id: string; src: string; /** The file itself, to make the copies again. */ file: Blob; copies: HTMLCanvasElement[] }
+export interface Picture { id: string; src: string; /** The file itself, to make the copies again. */ file: Blob; /** Width of the file in pixels; the biggest copy may be smaller. */ size: number; copies: HTMLCanvasElement[] }
 
 export const pictureSource = (l: Level) => l.image_url ?? l.image ?? "";
 
@@ -33,11 +34,13 @@ export async function loadPicture(l: Level, before?: Picture | null): Promise<Pi
   const file = before?.src === src ? before.file : await (await fetch(l.image_url ?? packUrl(`levels/${src}`))).blob();
   const full = await createImageBitmap(file);
   const size = full.width;
-  const copies = [toCanvas(full)];
+  const copies: HTMLCanvasElement[] = [];
+  if (size > 2048 && shortOfMemory()) full.close(); // the biggest copy takes more room than all others together
+  else copies.push(toCanvas(full));
   for (let half = size >> 1; copies.length < 3 && half >= 512; half >>= 1) {
     copies.push(toCanvas(await createImageBitmap(file, { resizeWidth: half, resizeHeight: half, resizeQuality: "high" })));
   }
-  return { id: l.id, src, file, copies };
+  return { id: l.id, src, file, size, copies };
 }
 
 /** One small copy of the picture, for the mini map. */

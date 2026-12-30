@@ -84,5 +84,5 @@ Open *Settings → Copy diagnostics* during the battle and paste the text into a
 | **Stays on "Game not running"** | Open <http://127.0.0.1:8111> in a browser while the game runs. If nothing appears there either, a firewall or another program is blocking the game's page. |
 | **Friends are red and enemies blue** | Turn on *Settings → Swapped team colours*. |
 | **Wrong side or bracket** | Click the battle at the top left and choose them. |
-| **The window turned white or black** | The app brings it back by itself within a few seconds, and the battle goes on in the meantime. If it keeps happening, *Copy diagnostics* also lists what failed. |
+| **The window turned white, black or stiff** | The app brings it back by itself, usually within a few seconds, and the battle goes on in the meantime. If it keeps happening, *Copy diagnostics* also lists what failed. |
 | **The window stays empty** | The app needs Microsoft Edge WebView2, which Windows 10 and 11 normally have. The installer fetches it; the portable version does not. |

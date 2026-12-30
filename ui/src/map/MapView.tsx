@@ -225,7 +225,7 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
       if (shown) placePicture(shown, left, top, w, dpr);
       const cover = coverCanvas();
       if (cover) cover.style.transform = `translate(${left}px, ${top}px) scale(${w / cover.width}, ${h / cover.height})`;
-      if (shown && roads?.id === l.id) paintRoads(l, roads, w / shown.copies[0].width);
+      if (shown && roads?.id === l.id) paintRoads(l, roads, w / shown.size);
       if (prefs.value.layers.grid && l.grid_step) {
         const [gx, gz] = l.grid_step;
         bctx.strokeStyle = "rgba(233,236,238,0.10)";
@@ -280,7 +280,7 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
      * thin dashed tracks.
      */
     const paintRoads = (l: Level, set: Roads, scale: number) => {
-      const metres = (l.bounds[2] - l.bounds[0]) / picture!.copies[0].width;
+      const metres = (l.bounds[2] - l.bounds[0]) / picture!.size;
       bctx.save();
       bctx.lineJoin = "round";
       if (scale > 1.3) {

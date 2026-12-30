@@ -10,6 +10,7 @@
     "items": [
      "The map could turn black and lose its symbols when the graphics driver restarted or the game took over the graphics card. The app now notices within seconds and draws everything again.",
      "The whole window could stay white or black when the part of Windows that draws it crashed. The app now brings it back by itself: in the same place, without taking the focus from your game, and without losing the battle.",
+     "When the game leaves too little of the graphics card's memory and the map keeps getting lost, the app makes do with a lighter picture of it.",
      "A window that has stopped responding is restarted as well.",
      "Changing to another map could break the side panel until the app was restarted."
     ]

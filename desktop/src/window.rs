@@ -464,13 +464,15 @@ fn reopen_mini_map(app: &AppHandle, old: &WebviewWindow) -> tauri::Result<()> {
 }
 
 /// How long the main window may be silent before it is helped.
-fn patience(heard: bool, grace: Duration, focused: bool) -> Duration {
-    match (heard, focused) {
-        (false, _) => grace,
-        (true, true) => Duration::from_secs(12),
-        // browsers let hidden pages do something only once a minute
-        (true, false) => Duration::from_secs(200),
-    }
+/// `may_be_hidden`: the browser may take a covered window for a hidden one, and
+/// lets hidden pages do something only once a minute (see [`BROWSER_ARGS`]).
+fn patience(focused: bool, may_be_hidden: bool) -> Duration {
+    Duration::from_secs(match (focused, may_be_hidden) {
+        (true, _) => 12,
+        // on the second screen, while the game takes all it can get
+        (false, false) => 30,
+        (false, true) => 200,
+    })
 }
 
 /// Watches the signs of life for as long as the app runs.
@@ -490,11 +492,21 @@ pub fn watch(app: AppHandle) {
                 let state = state.windows.state.lock().unwrap();
                 (state.main.clone(), state.sign.elapsed(), state.heard, state.grace)
             };
-            if silent < patience(true, grace, true) {
+            if silent < patience(true, false) {
                 continue;
             }
             let Some(window) = app.get_webview_window(&label) else { continue };
-            if silent > patience(heard, grace, window.is_focused().unwrap_or(false)) {
+            if window.is_minimized().unwrap_or(false) {
+                // nobody is looking, and the page hardly gets to do anything
+                state.windows.state.lock().unwrap().sign = Instant::now();
+                continue;
+            }
+            let allowed = if heard {
+                patience(window.is_focused().unwrap_or(false), state.windows.plain.load(Relaxed))
+            } else {
+                grace
+            };
+            if silent > allowed {
                 help(&app, &label, Failure::Silent);
             }
         }
@@ -533,10 +545,11 @@ mod tests {
 
     #[test]
     fn waits_longer_when_the_page_may_not_answer() {
-        let (seen, hidden) = (patience(true, COLD_START, true), patience(true, COLD_START, false));
-        assert!(seen < WARM_START && WARM_START < COLD_START && COLD_START < hidden);
-        assert_eq!(patience(false, WARM_START, true), WARM_START);
+        let (front, second_screen, hidden) = (patience(true, false), patience(false, false), patience(false, true));
+        assert!(front < second_screen && second_screen < hidden);
+        assert_eq!(patience(true, true), front, "the window in front is never hidden");
         assert!(hidden > Duration::from_secs(120), "a hidden page answers once a minute");
+        assert!(front < WARM_START && WARM_START < COLD_START);
     }
 
     #[test]

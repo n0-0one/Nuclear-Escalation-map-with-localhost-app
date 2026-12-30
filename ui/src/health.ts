@@ -30,7 +30,11 @@ export const graphicsLost = signal(0);
 let probe: CanvasRenderingContext2D | null = null;
 let eye: CanvasRenderingContext2D | null = null;
 let rebuildTimer = 0;
-let rebuiltAt = 0;
+/** When everything was drawn again. */
+const rebuilds: number[] = [];
+const rebuiltWithin = (ms: number) => rebuilds.filter((at) => Date.now() - at < ms).length;
+/** The game leaves too little of the graphics card's memory: make do with smaller pictures. */
+export const shortOfMemory = () => rebuiltWithin(15 * 60_000) >= 3;
 
 const fillProbe = () => {
   if (!probe) return;
@@ -42,14 +46,14 @@ function rebuild(why: string) {
   // every canvas reports the loss on its own: answer once, when all of them are back
   rebuildTimer = window.setTimeout(() => {
     rebuildTimer = 0;
-    rebuiltAt = Date.now();
+    if (!rebuiltWithin(1500)) rebuilds.push(Date.now()); // one loss is sometimes noticed twice
     reportProblem(`The graphics were lost (${why}); drawing everything again.`);
     fillProbe();
     graphicsLost.value = graphicsLost.peek() + 1;
-  }, 150);
+  }, rebuiltWithin(60_000) < 3 ? 150 : 2000);
 }
 /** The desktop side has seen it too: that only matters when this side has not. */
-const graphicsGone = () => Date.now() - rebuiltAt > 5000 && rebuild("the graphics process was restarted");
+const graphicsGone = () => rebuiltWithin(5000) || rebuild("the graphics process was restarted");
 
 function look() {
   if (!probe || !eye || document.visibilityState !== "visible" || rebuildTimer) return;
