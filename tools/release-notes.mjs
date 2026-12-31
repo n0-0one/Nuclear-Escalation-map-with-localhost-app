@@ -11,7 +11,7 @@ for (const section of entry.sections) {
 // "manual": the newest version that cannot find this release by itself
 const update = "**Already have the app?** Press the blue *Update* button at the top: it restarts with the new version by itself."
   + (entry.manual ? ` **Version ${entry.manual} or older** looks for updates at the project's old address: this one time, download the Windows installer below and run it. Your settings are kept.` : "");
-const site = "https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/blob/main/docs/guide.md#in-the-browser";
+const site = "https://n0-0one.github.io/Nuclear-Escalation-map-with-localhost-app/";
 /** A file's name that downloads it. */
 const file = (name) => `[${name}](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/download/v${entry.version}/${name})`;
 const files = [

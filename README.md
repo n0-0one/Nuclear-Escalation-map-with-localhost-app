@@ -2,7 +2,7 @@
 
 **A live map for War Thunder's Nuclear Escalation event.** It shows which SAM sites, depots and ships are still standing, where enemy columns are, and how many metres your point of interest is off the target. For Windows and Linux, on your phone or tablet next to the screen, or in the browser with nothing to install. Free, open source, no account.
 
-**[Download](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest)** · [Browser version](docs/guide.md#in-the-browser) · [User guide](docs/guide.md) · [Is it safe?](#is-it-safe) · [Is it allowed?](#is-it-allowed) · [Report a problem](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/issues)
+**[Download](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest)** · [Open in the browser](https://n0-0one.github.io/Nuclear-Escalation-map-with-localhost-app/) · [User guide](docs/guide.md) · [Is it safe?](#is-it-safe) · [Is it allowed?](#is-it-allowed) · [Report a problem](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/issues)
 
 ![Zooming in on a SAM site and moving the point of interest until it is on the launcher](docs/demo.webp)
 
@@ -32,7 +32,7 @@
 | **Linux or Steam Deck**, any distribution from 2022 or newer | **[Nuclear-Thunder-Live-Linux.AppImage](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest/download/Nuclear-Thunder-Live-Linux.AppImage)**. Allow it to run (right click → Properties → *executable*, or `chmod +x`) and open it. |
 | **Ubuntu, Debian or Mint**, and you prefer a package | **[Nuclear-Thunder-Live-Linux.deb](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest/download/Nuclear-Thunder-Live-Linux.deb)** |
 | **iPhone, iPad or Android** | Nothing. Start the app on the PC, click the phone at the top right and scan the code. |
-| **Just a browser** | Nothing. Open the [browser version](docs/guide.md#in-the-browser) in Chrome, Edge or Firefox on the PC that runs the game and click *Connect*. |
+| **Just a browser** | Nothing. Open the **[browser version](https://n0-0one.github.io/Nuclear-Escalation-map-with-localhost-app/)** in Chrome, Edge or Firefox on the PC that runs the game and click *Connect* ([how it works](docs/guide.md#in-the-browser)). |
 
 Then start War Thunder. The app connects by itself.
 
