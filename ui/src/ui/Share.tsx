@@ -126,6 +126,7 @@ export function ShareDialog() {
                   <li>Is the phone really in the same Wi-Fi? Mobile data and a router's guest network do not work.</li>
                   <li>A VPN on the phone or on this PC gets in the way: switch it off for a moment.</li>
                   <li>Some routers keep devices apart ("client isolation" or "AP isolation"): that has to be off.</li>
+                  {onWindows && <li>ESET, Norton, Kaspersky and the like have a firewall of their own: allow Nuclear Thunder Live there.</li>}
                 </ul>
               )}
               <div class="buttons">

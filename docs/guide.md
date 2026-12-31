@@ -43,7 +43,7 @@ No camera at hand? Type the address shown there into the phone's browser, then t
 
 It stays switched on until you switch it off, so the next time the phone finds the app by itself. Add the page to the phone's home screen to open it like an app. On the phone, tap a site for its details and to mark it, pull the panel up for targets, air defence, convoys and the log, and use the round button to follow your aircraft.
 
-**It does not connect?** Mobile data and a router's guest network do not work, a VPN on either device gets in the way, and some routers keep devices apart (*client isolation*). If the PC is in several networks, the app offers a code for each. On Linux, a firewall may be in the way; the app says which command opens it.
+**It does not connect?** Mobile data and a router's guest network do not work, a VPN on either device gets in the way, and some routers keep devices apart (*client isolation*). ESET, Norton, Kaspersky and the like have a firewall of their own, where the app has to be allowed. If the PC is in several networks, the app offers a code for each. On Linux, a firewall may be in the way; the app says which command opens it.
 
 ## In the browser
 
