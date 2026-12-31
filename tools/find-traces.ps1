@@ -28,8 +28,10 @@ function Find-Registry {
 }
 
 # the app removes the last things a moment after it has closed
-$deadline = (Get-Date).AddSeconds(60)
-do { Start-Sleep -Seconds 3; $files = @(Find-Files) } while ($files.Count -and (Get-Date) -lt $deadline)
+$start = Get-Date
+do { Start-Sleep -Seconds 2; $files = @(Find-Files) } while ($files.Count -and ((Get-Date) - $start).TotalSeconds -lt 60)
+$browsers = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count
+Write-Host "    $([int]((Get-Date) - $start).TotalSeconds) s after the app has closed; $browsers processes of the browser component still run"
 if ($files.Count) {
   foreach ($file in $files) {
     Write-Host "LEFT: $file"

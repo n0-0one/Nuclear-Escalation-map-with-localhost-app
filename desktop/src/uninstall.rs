@@ -48,6 +48,9 @@ pub struct Places {
     pub updates: PathBuf,
     /// How the app came onto a Linux computer.
     pub linux: Option<Copy>,
+    /// Process ids of the browser component behind the app's window.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub browsers: Vec<u32>,
 }
 
 /// Shortcuts in this folder that start this program.
@@ -242,7 +245,8 @@ fn finish(places: &Places) -> Result<(), String> {
         .env("NTL_PROGRAM", places.program())
         .env("NTL_APP", &places.exe)
         .env("NTL_DATA", &places.data)
-        .env("NTL_UPDATES", &places.updates);
+        .env("NTL_UPDATES", &places.updates)
+        .env("NTL_BROWSERS", places.browsers.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
     for (name, folder) in ["NTL_PROFILE_1", "NTL_PROFILE_2"].iter().zip(&places.profile) {
         command.env(name, folder);
     }
@@ -309,6 +313,7 @@ mod tests {
             pins: Vec::new(),
             updates: root.join("Temp/updates"),
             linux: None,
+            browsers: Vec::new(),
         };
         std::fs::create_dir_all(places.profile[1].join("EBWebView")).unwrap();
         (root, places)

@@ -164,6 +164,7 @@ fn places(app: &tauri::AppHandle, state: &App) -> Result<uninstall::Places, Stri
         shortcuts,
         updates: appupdate::download_dir(),
         linux: cfg!(target_os = "linux").then(linux::this_copy),
+        browsers: state.windows.browsers(),
     })
 }
 

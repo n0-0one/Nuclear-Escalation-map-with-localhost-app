@@ -14,15 +14,17 @@ rem   NTL_DATA      settings, downloaded map data and battle recordings
 rem   NTL_PROFILE_1, NTL_PROFILE_2   the app's folders in your user profile
 rem   NTL_UPDATES   downloaded installers
 rem   NTL_PIN_1 to 3   its icon where you pinned it
+rem   NTL_BROWSERS  numbers of the WebView2 processes that drew the app's window
 rem   NTL_KEY       the installer's own registry key (installed copy only)
 rem   NTL_PUBLISHER the key above it, removed only when nothing else is in it
 
 call :rest
 if defined NTL_KEY if exist "%NTL_PROGRAM%\uninstall.exe" start "" /wait "%NTL_PROGRAM%\uninstall.exe" /S _?=%NTL_PROGRAM%
 
-for /L %%i in (1,1,40) do (
+for /L %%i in (1,1,60) do (
   call :sweep
   if not defined NTL_LEFT goto :registry
+  if %%i GEQ 3 call :browsers
   call :rest
 )
 
@@ -67,6 +69,12 @@ if not defined %1 exit /b
 setlocal EnableDelayedExpansion
 if exist "!%1!\" (rmdir /s /q "!%1!" 2>nul) else if exist "!%1!" del /f /q "!%1!" 2>nul
 if exist "!%1!" (endlocal & set "NTL_LEFT=1") else endlocal
+exit /b
+
+rem The browser component of Windows 10 can take a minute to notice that its app
+rem is gone, and holds on to its files until then. It drew nothing but this app.
+:browsers
+for %%b in (%NTL_BROWSERS%) do taskkill /f /t /fi "PID eq %%b" /fi "IMAGENAME eq msedgewebview2.exe" >nul 2>nul
 exit /b
 
 :rest

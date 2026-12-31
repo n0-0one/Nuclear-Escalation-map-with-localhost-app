@@ -55,6 +55,8 @@ pub struct Windows {
     pub mini_map_locked: AtomicBool,
     /// A window that replaced a maximized one waits for the user before it is maximized too.
     maximize_later: AtomicBool,
+    /// The processes of the browser component that have drawn our windows (Windows only).
+    browsers: Mutex<Vec<u32>>,
 }
 
 struct State {
@@ -122,7 +124,14 @@ impl Windows {
             plain: AtomicBool::new(false),
             mini_map_locked: AtomicBool::new(false),
             maximize_later: AtomicBool::new(false),
+            browsers: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Process ids of the browsers behind our windows. One can outlive the app by a
+    /// minute and keeps its files to itself for so long.
+    pub fn browsers(&self) -> Vec<u32> {
+        self.browsers.lock().unwrap().clone()
     }
 
     pub fn is_main(&self, label: &str) -> bool {
@@ -302,6 +311,7 @@ fn guard(window: &WebviewWindow) {
         COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     };
     let (app, label) = (window.app_handle().clone(), window.label().to_string());
+    let owner = app.clone();
     let _ = window.with_webview(move |view| {
         let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, args| {
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
@@ -322,11 +332,18 @@ fn guard(window: &WebviewWindow) {
             std::thread::spawn(move || help(&app, &label, failure));
             Ok(())
         }));
-        let mut token = 0;
+        let (mut token, mut browser) = (0, 0);
         // SAFETY: the handler is kept alive by WebView2 for as long as the window exists
         unsafe {
             if let Ok(core) = view.controller().CoreWebView2() {
                 let _ = core.add_ProcessFailed(&handler, &mut token);
+                let _ = core.BrowserProcessId(&mut browser);
+            }
+        }
+        if let Some(state) = owner.try_state::<App>().filter(|_| browser != 0) {
+            let mut known = state.windows.browsers.lock().unwrap();
+            if !known.contains(&browser) {
+                known.push(browser);
             }
         }
     });
