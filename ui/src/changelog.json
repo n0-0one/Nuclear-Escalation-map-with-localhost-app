@@ -1,5 +1,63 @@
 [
  {
+  "version": "4.0.0",
+  "date": "2026-12-31",
+  "title": "On your phone, on Linux, in the browser, and a much sharper eye",
+  "manual": "2.9.0",
+  "sections": [
+   {
+    "title": "On your phone or tablet",
+    "items": [
+     "The live map next to your screen, on an iPhone, iPad or Android device in the same Wi-Fi. Click the phone at the top right, scan the code, done. Nothing to install there, and next time the phone finds the app by itself.",
+     "Made for a phone and light on it: the map moves smoothly, only what changed is sent, and the panel is made for your thumb. The target guide is there in big letters, and you can mark targets.",
+     "No camera at hand? Type in a short address and six digits.",
+     "It is off until you switch it on, stays inside your own network, and lets nobody in without the code."
+    ]
+   },
+   {
+    "title": "Linux and the browser",
+    "items": [
+     "A Linux version: one file that runs on any distribution and updates itself, and a package for Ubuntu, Debian and Mint. When a graphics driver does not get along with the window, the next start takes a safer way by itself.",
+     "A version in the browser with nothing to install. Open it on the PC that runs the game and click Connect.",
+     "The app can also open itself in a tab of your browser, for example on a second screen."
+    ]
+   },
+   {
+    "title": "Destroyed targets",
+    "items": [
+     "Rebuilt from the ground up. The kill feed says what was destroyed but not where; the app now weighs everything it knows for every line: what vanished just then, what is missing, where your point of interest had been resting, and what else the same player hit.",
+     "Your own kills are recognised almost nine times out of ten. In the same simulated battles the version before managed six.",
+     "Fewer wrong calls, above all when you join late: 2 in a hundred instead of 7. A wrong one repairs itself as soon as the unit shows up again.",
+     "The log says which place a kill was most likely at, and how likely."
+    ]
+   },
+   {
+    "title": "Your side, bracket and map",
+    "items": [
+     "Works with any colours you have set in the game, also when friends are red and enemies blue. The app finds out by itself which colour is yours; the switch in Settings is now a choice you should not need.",
+     "Long battles with many columns can no longer make the BR bracket jump.",
+     "Closing the app or updating it in the middle of a battle loses nothing any more: it picks the battle up where it left off."
+    ]
+   },
+   {
+    "title": "New in the app",
+    "items": [
+     "Air defence shows what is left of every enemy SAM site: radars and launchers, one mark each.",
+     "Click a site and the target guide leads you through it: radars first, then the launchers, one after the other.",
+     "Earlier battles: the app keeps your last twelve and plays them back on the map, with a line to move along.",
+     "Report a problem (in Settings): your description, screenshots and the last ten minutes of the battle in one file, so the cause can really be found. Nothing is sent by itself."
+    ]
+   },
+   {
+    "title": "Good to know",
+    "items": [
+     "The code is now under the MIT licence: free to use, change and share.",
+     "The engine needs about a third less of your processor."
+    ]
+   }
+  ]
+ },
+ {
   "version": "3.0.1",
   "date": "2026-12-31",
   "title": "A window that repairs itself, and updates within a minute",

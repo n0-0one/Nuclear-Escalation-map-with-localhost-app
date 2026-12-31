@@ -11,12 +11,14 @@ export const isDesktop = !!tauri;
 declare const __WEB__: boolean;
 /** The version without a download, on a website. */
 export const isWeb = __WEB__;
+/** Some things are only said to people on Windows. */
+export const onWindows = navigator.userAgent.includes("Windows");
 
 const packBase = (() => {
   if (isWeb) return "./pack/";
   if (!tauri) return "/pack/";
   // Custom protocols look different on Windows (WebView2) and elsewhere.
-  return navigator.userAgent.includes("Windows") ? "http://pack.localhost/" : "pack://localhost/";
+  return onWindows ? "http://pack.localhost/" : "pack://localhost/";
 })();
 
 export const packUrl = (path: string) => packBase + path;

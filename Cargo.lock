@@ -1957,7 +1957,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "ntl-desktop"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "libc",
  "native-tls",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "ntl-engine"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "flate2",
  "if-addrs",
@@ -1988,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "ntl-web"
-version = "3.0.1"
+version = "4.0.0"
 dependencies = [
  "ntl-engine",
  "serde",

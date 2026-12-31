@@ -31,6 +31,18 @@ mod system {
             .is_ok_and(|out| out.status.success())
     }
 
+    /// Ours, or one Windows has made for this program after its own question.
+    pub fn has_any_entry() -> bool {
+        let Ok(exe) = std::env::current_exe() else { return has_entry() };
+        let exe = exe.display().to_string().to_lowercase();
+        has_entry()
+            || std::process::Command::new("netsh.exe")
+                .args(["advfirewall", "firewall", "show", "rule", "name=all", "dir=in", "verbose"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).to_lowercase().contains(&exe))
+    }
+
     /// Runs a command with administrator rights; Windows asks the user first.
     fn as_administrator(command: &str) -> Result<(), String> {
         let line = HSTRING::from(format!("/d /s /c \"{command}\""));
@@ -67,13 +79,19 @@ mod system {
     }
 
     pub fn forget() -> Result<(), String> {
-        as_administrator(&format!("netsh advfirewall firewall delete rule name=\"{RULE}\""))
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        // the last command decides whether it worked, so it only looks whether ours is gone
+        as_administrator(&format!(
+            "netsh advfirewall firewall delete rule name=all dir=in program=\"{}\" & netsh advfirewall firewall delete rule name=\"{RULE}\" & ver > nul",
+            exe.display()
+        ))?;
+        if has_entry() { Err("The entry is still there.".into()) } else { Ok(()) }
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 mod system {
-    pub fn has_entry() -> bool {
+    pub fn has_any_entry() -> bool {
         false
     }
     pub fn forget() -> Result<(), String> {
@@ -81,13 +99,13 @@ mod system {
     }
 }
 
-pub use system::{forget, has_entry};
+pub use system::{forget, has_any_entry};
 
 /// Lets devices of the local network reach the app's page. Returns what may
 /// still keep them out.
 #[cfg(target_os = "windows")]
 pub fn prepare() -> Option<String> {
-    if has_entry() || system::allow().is_ok() {
+    if system::has_entry() || system::allow().is_ok() {
         return None;
     }
     Some("Windows' firewall may keep your phone out. If Windows asks whether this app may use the network, choose Allow. If nothing asks and the phone does not connect, switch the connection off and on again here and answer Yes.".into())

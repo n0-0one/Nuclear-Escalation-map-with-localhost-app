@@ -33,6 +33,10 @@ do { Start-Sleep -Seconds 3; $files = @(Find-Files) } while ($files.Count -and (
 if ($files.Count) { $files | ForEach-Object { Write-Host "LEFT: $_" }; throw "Uninstalling left $($files.Count) files or folders." }
 Write-Host "No files or folders are left."
 
+$rules = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $name })
+if ($rules.Count) { $rules | ForEach-Object { Write-Host "LEFT: firewall entry $($_.DisplayName)" }; throw "Uninstalling left entries in Windows' firewall." }
+Write-Host "No firewall entries are left."
+
 $windows = "UserAssist|\\bam\\|Tracing|RADAR|WindowsRuntime|CloudStore|Notifications"
 $key = ""; $ours = @(); $notes = @()
 foreach ($line in @(Find-Registry)) {

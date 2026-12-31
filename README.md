@@ -1,8 +1,8 @@
 # Nuclear Thunder Live
 
-**A live map for War Thunder's Nuclear Escalation event.** It shows which SAM sites, depots and ships are still standing, where enemy columns are, and how many metres your point of interest is off the target. For Windows, free, no account.
+**A live map for War Thunder's Nuclear Escalation event.** It shows which SAM sites, depots and ships are still standing, where enemy columns are, and how many metres your point of interest is off the target. For Windows and Linux, on your phone or tablet next to the screen, or in the browser with nothing to install. Free, open source, no account.
 
-**[Download](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest)** · [User guide](docs/guide.md) · [Is it safe?](#is-it-safe) · [Is it allowed?](#is-it-allowed) · [Report a problem](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/issues)
+**[Download](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest)** · [Browser version](docs/guide.md#in-the-browser) · [User guide](docs/guide.md) · [Is it safe?](#is-it-safe) · [Is it allowed?](#is-it-allowed) · [Report a problem](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/issues)
 
 ![Zooming in on a SAM site and moving the point of interest until it is on the launcher](docs/demo.webp)
 
@@ -10,20 +10,29 @@
 
 ## What it does
 
-- **Tracks what is destroyed.** It reads the kill feed in every game language and watches the game's map. Join a battle halfway through and it still works out much of what was destroyed before you came.
-- **Guides your aim.** Put your point of interest near a target and the app says `← 35 m  ↑ 20 m` until it is on it.
+- **Tracks what is destroyed.** The kill feed only says what was hit, not where. The app works out which one it was: from what vanished, what is missing, where your point of interest had been resting and what else the same player hit. Join halfway through and it still finds much of what was destroyed before you came.
+- **Guides your aim.** Put your point of interest near a target and the app says `← 35 m  ↑ 20 m` until it is on it, then leads you to the next one, radars first.
+- **Comes along on your phone.** Scan a code and the live map is on your iPhone, iPad or Android device, in the same Wi-Fi, with nothing to install there.
 - **Follows enemy columns**, also after they drop off your map, and tells you when many vehicles are in one place and worth a nuke.
 - **Knows every vehicle.** All four maps, every BR bracket, both sides, with pictures from the game, weapon reach and radar reach.
 - **Shows where you are hidden.** Terrain cover against enemy air defence at your altitude.
-- **Finds your battle by itself.** Map, side and BR bracket are recognised within seconds of spawning.
+- **Finds your battle by itself.** Map, side and BR bracket are recognised within seconds of spawning, whatever colours you have set for friends and enemies.
+- **Keeps your last battles**, to watch them again on the map.
 
 ![The whole map during a battle](docs/screenshot.webp)
 
 ## Download
 
-1. Get **Nuclear-Thunder-Live-Setup.exe** from the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest), or the portable ZIP if you would rather not install anything.
-2. Run it. It installs for your Windows user only and needs no administrator rights.
-3. Start War Thunder. The app connects by itself.
+| You have | Take this from the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest) |
+|---|---|
+| **Windows 10 or 11** | `Nuclear-Thunder-Live-Setup.exe`, the installer. It installs for your user only and needs no administrator rights. |
+| **Windows**, but you do not want to install anything | `Nuclear-Thunder-Live-Portable.zip`. Unpack it and start the program in it. |
+| **Linux or Steam Deck**, any distribution | `Nuclear-Thunder-Live-Linux.AppImage`. Allow it to run (right click → Properties → *executable*, or `chmod +x`) and open it. |
+| **Ubuntu, Debian or Mint**, and you prefer a package | `Nuclear-Thunder-Live-Linux.deb` |
+| **iPhone, iPad or Android** | Nothing. Start the app on the PC, click the phone at the top right and scan the code. |
+| **Just a browser** | Nothing. Open the [browser version](docs/guide.md#in-the-browser) in Chrome, Edge or Firefox on the PC that runs the game and click *Connect*. |
+
+Then start War Thunder. The app connects by itself.
 
 Windows will say *"Windows protected your PC"*, because the installer has no paid signing certificate. *More info → Run anyway* starts it. If you want to check the file first, see below.
 
@@ -35,9 +44,10 @@ You should not have to take a stranger's word for it, so here is what you can ch
 |---|---|
 | **It only reads** | The app reads the small web page War Thunder itself serves on your computer, `127.0.0.1:8111`, the same one behind the game's browser map. It does not open the game's memory or files, add anything to the game, or press keys and buttons for you. |
 | **It talks to GitHub and nobody else** | `raw.githubusercontent.com` for new map data and `github.com` for new versions, which it asks about once a minute. No account, no ads, no statistics. Nothing about you or your battles leaves your computer. (The window itself is drawn by Microsoft WebView2, a part of Windows that may contact Microsoft on its own, as Edge does.) |
-| **It is built in public** | Every release is built from this source code by [GitHub Actions](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/actions), not on somebody's own computer. Before anything is published, the build installs the app on a clean Windows, uses it, crashes its window on purpose, updates it, uninstalls it and looks for leftovers. |
+| **Your phone talks to your PC only** | The page for phones is off until you switch it on. Then it answers devices in your own network that have the code, shows them the battle and lets them mark targets, nothing else. It never goes over the internet. |
+| **It is built in public** | Every release is built from this source code by [GitHub Actions](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/actions), not on somebody's own computer. Before anything is published, the build installs the app on a clean Windows, uses it, crashes its window on purpose, updates it, uninstalls it and looks for leftovers. The Linux files are opened and used on Ubuntu, Debian, Fedora, Arch and openSUSE. |
 | **You can prove your copy is that build** | `gh attestation verify Nuclear-Thunder-Live-Setup.exe --repo n0-0one/Nuclear-Escalation-map-with-localhost-app` (needs [GitHub's command line tool](https://cli.github.com)). Or compare its SHA-256 with `SHA256SUMS.txt` in the release. |
-| **It leaves when you ask** | *Settings → Uninstall* lists every file and folder it will delete, then removes all of it, settings and registry entry included. |
+| **It leaves when you ask** | *Settings → Uninstall* lists every file and folder it will delete, then removes all of it, settings, registry and firewall entry included. |
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
 
@@ -71,6 +81,7 @@ More in the [user guide](docs/guide.md).
 - Positions of columns and ships that are out of sight are estimates, and are drawn as such.
 - The game's files give a bomb's yield but not its blast radius, so you set the radius yourself.
 - War Thunder has to run in borderless or windowed mode for the mini map to stay on top of it.
+- The game's page only answers on the computer the game runs on. That is why a phone needs the app on the PC, and why the browser version only works there. PlayStation and Xbox have no such page.
 
 ## Where the data comes from
 

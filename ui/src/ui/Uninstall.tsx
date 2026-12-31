@@ -2,7 +2,7 @@
 // deleted and from where, then one button that does it.
 
 import { signal } from "@preact/signals";
-import { shell } from "../transport";
+import { onWindows, shell } from "../transport";
 import { size } from "./format";
 
 interface Item { what: string; path: string; bytes: number; files: number }
@@ -77,7 +77,7 @@ export function UninstallDialog() {
               })}
             </ul>
           )}
-          <p class="hint">Also cleared: the app's name in Windows' own list of programs you have used. Not touched: War Thunder, your replays, and Microsoft WebView2, which belongs to Windows.</p>
+          <p class="hint">{onWindows ? "Also cleared: the app's name in Windows' own list of programs you have used. Not touched: War Thunder, your replays, and Microsoft WebView2, which belongs to Windows." : "Not touched: War Thunder and your replays."}</p>
           {problem.value && <p class="hint strong">{problem.value}</p>}
         </div>
         <footer>

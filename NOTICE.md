@@ -36,7 +36,8 @@ Photographs of the real vehicle from Wikimedia Commons, until there is a picture
 
 - [Tauri](https://tauri.app) - MIT or Apache-2.0
 - [Preact](https://preactjs.com) and [@preact/signals](https://github.com/preactjs/signals) - MIT
-- [serde](https://serde.rs), [ureq](https://github.com/algesten/ureq), [tiny_http](https://github.com/tiny-http/tiny-http), [sha2](https://github.com/RustCrypto/hashes), [native-tls](https://github.com/sfackler/rust-native-tls) - MIT or Apache-2.0
-- Fonts: [Barlow Semi Condensed](https://github.com/jpt/barlow) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) - SIL Open Font License 1.1
+- [serde](https://serde.rs), [ureq](https://github.com/algesten/ureq), [sha2](https://github.com/RustCrypto/hashes), [native-tls](https://github.com/sfackler/rust-native-tls), [flate2](https://github.com/rust-lang/flate2-rs), [if-addrs](https://github.com/messense/if-addrs), [windows-rs](https://github.com/microsoft/windows-rs) - MIT, Apache-2.0 or BSD
+- [zip](https://github.com/zip-rs/zip2) and [qrcodegen](https://www.nayuki.io/page/qr-code-generator-library) - MIT
+- The Linux AppImage also carries libraries of Ubuntu 22.04 so that it runs everywhere, among them [WebKitGTK](https://webkitgtk.org), [GTK](https://gtk.org) and [GLib](https://gitlab.gnome.org/GNOME/glib) - LGPL 2.1 or later, unchanged; their source code is in [Ubuntu's archive](https://packages.ubuntu.com/jammy/)
 
 Exact versions are pinned in `Cargo.lock` and `ui/package-lock.json`.

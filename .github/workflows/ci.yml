@@ -191,7 +191,7 @@ jobs:
           - name: openSUSE, AppImage
             image: opensuse/tumbleweed:latest
             file: Nuclear-Thunder-Live-Linux.AppImage
-            setup: zypper -q -n --ignore-unknown install xorg-x11-server-Xvfb openbox dbus-1 dbus-1-daemon dbus-1-tools ImageMagick curl python3 procps which Mesa-libGL1 Mesa-libEGL1 Mesa-dri libgbm1 fontconfig dejavu-fonts xdg-utils file gawk findutils >/dev/null
+            setup: zypper -q -n --ignore-unknown install xorg-x11-server-Xvfb openbox dbus-1 dbus-1-daemon dbus-1-tools ImageMagick curl python3 procps which Mesa-libGL1 Mesa-libEGL1 Mesa-dri libgbm1 libcom_err2 fontconfig dejavu-fonts xdg-utils file gawk findutils >/dev/null
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -218,14 +218,21 @@ jobs:
 
   # Every part uses the finished downloads on a fresh Windows, the way a person would.
   try:
-    name: Windows, ${{ matrix.part }}
-    runs-on: windows-latest
+    # The two server editions are built like Windows 11 and Windows 10.
+    name: ${{ matrix.system == 'windows-2022' && 'Windows 10' || 'Windows 11' }}, ${{ matrix.part }}
+    runs-on: ${{ matrix.system }}
     needs: build
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        system: [windows-2025]
         part: [installed copy, portable copy, recovery, update]
+        include:
+          - system: windows-2022
+            part: installed copy
+          - system: windows-2022
+            part: portable copy
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -259,7 +266,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-screenshots ${{ matrix.part }}
+          name: windows-screenshots ${{ matrix.system }} ${{ matrix.part }}
           path: out/screenshots
           if-no-files-found: ignore
 

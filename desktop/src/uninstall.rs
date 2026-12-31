@@ -160,7 +160,7 @@ pub fn plan(places: &Places) -> Vec<Item> {
         add("Its icon on the taskbar", pin, None);
     }
     add("Downloaded updates", &places.updates, None);
-    if firewall::has_entry() {
+    if firewall::has_any_entry() {
         items.push(Item { what: "Its entry in Windows' firewall, for phones (Windows will ask you)", path: "Windows Defender Firewall".into(), bytes: 0, files: 0 });
     }
     if !places.portable && places.linux.is_none() {
@@ -177,7 +177,7 @@ pub fn plan(places: &Places) -> Vec<Item> {
 /// Removes everything. When this returns `Ok` the app has to close at once.
 pub fn run(places: &Places) -> Result<(), String> {
     static ASKED: AtomicBool = AtomicBool::new(false);
-    if firewall::has_entry() && firewall::forget().is_err() && !ASKED.swap(true, Relaxed) {
+    if firewall::has_any_entry() && firewall::forget().is_err() && !ASKED.swap(true, Relaxed) {
         return Err("The app's entry in Windows' firewall can only be removed when you answer Yes to Windows. Nothing has been deleted yet. Press the button again to retry, or to delete everything else and leave that entry.".into());
     }
     if let Some(copy) = &places.linux {

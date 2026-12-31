@@ -3,7 +3,7 @@
 
 import { signal } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
-import { command, isDesktop, isWeb, shell } from "../transport";
+import { command, isDesktop, isWeb, onWindows, shell } from "../transport";
 import { APP_PAGE } from "../web/Connect";
 import { Icon } from "./shared";
 
@@ -86,7 +86,7 @@ export function ShareDialog() {
             <>
               <p class="lead">The live map next to your screen: on an iPhone, iPad or Android device. Nothing to install there.</p>
               <button class="primary wide" disabled={busy.value} onClick={() => ask("open")}>{busy.value ? "Opening…" : "Connect a phone"}</button>
-              <p class="hint">Windows asks once whether the app may let devices in: answer Yes. Only devices in your own Wi-Fi that you show the code to can connect.</p>
+              <p class="hint">{onWindows && "Windows asks once whether the app may let devices in: answer Yes. "}Only devices in your own Wi-Fi that you show the code to can connect.</p>
             </>
           ) : !address ? (
             <p class="lead">This PC is not in a network right now. Connect it to the same router as your phone, by Wi-Fi or by cable.</p>

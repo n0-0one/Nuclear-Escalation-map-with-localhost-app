@@ -18,8 +18,9 @@ Nothing else is read, and nothing is ever written to the game.
 ## Recognising the battle
 
 - **Map** - runway positions are compared with every map in the data.
+- **Colours** - usually friends are blue and enemies red, but you can have set any colours you like. So the app first sorts the icons by colour and then tries both ways to read them. Yours is the side that is on the map completely (the enemy is there only where somebody sees them), whose airfield you stand on, and whose nation your aircraft belongs to. Once it has proved itself in a battle, the app remembers it for the next one.
 - **Side** - airfields painted in the friendly colour show which half of the map is yours.
-- **Layout and BR bracket** - each BR bracket fields different air-defence systems and the two factions arrange theirs differently. Your own side's ground units are always on the map, so their pattern is a fingerprint that settles within seconds. A layout that expects friendly units where none has ever appeared loses points.
+- **Layout and BR bracket** - each BR bracket fields different air-defence systems and the two factions arrange theirs differently. Your own side's ground units are always on the map, so their pattern is a fingerprint that settles within seconds. A layout that expects friendly units where none has ever appeared loses points. Only what is reported at exactly the same place again and again counts, so passing columns do not disturb it, and an answer that has been certain is only given up for a clearly better one.
 - **Tie-breakers** - unit names from the kill feed, and your own vehicle's battle rating (a battle cannot be in a bracket below it).
 
 Every answer carries a confidence, and you can override any of them.
@@ -30,16 +31,26 @@ The game's page is not a steady source. In the middle of a battle it can answer 
 
 After more than 20 seconds without a map the app begins afresh, but keeps the last battle aside. If the kill feed's clock then simply went on, it is still the same battle, and everything known about it comes back. The kill feed also holds messages from before the app was started; they are used as soon as a new one shows that they belong to this battle.
 
+The app also writes down what it knows every ten seconds. If it is closed in the middle of a battle, by an update or by mistake, it picks the battle up again: the last kill-feed line it had read has to be there again, word for word, or the notes are not used.
+
 ## Destroyed or just out of sight?
 
-The mission only shows an enemy unit while a friendly unit or radar detects it, and for ten seconds after. So a unit leaving the map proves nothing by itself. The app calls a unit destroyed when, strongest first:
+The mission only shows an enemy unit while a friendly unit or radar detects it, and for ten seconds after. So a unit leaving the map proves nothing by itself. Two things tell the app that something was destroyed: the kill feed, and a gap on the map.
 
-1. you marked it yourself;
-2. the kill feed names that unit type **and** one such unit just left the map while its neighbours stayed visible, or only one exists - *confirmed*;
-3. it left the map while neighbours in the same site stayed visible for longer than detection lingers - *probable*;
-4. it is missing: the units around it are on the map and it is not, for longer than the app has learned that a living unit needs to appear - *probable*. This needs no earlier sighting, so it also finds targets destroyed before you joined. Your own side's ground units are always on the map, so there a missing unit is a dead one almost at once.
+**The kill feed** names the type of what was destroyed and who did it, never where. The app treats every line like a case with suspects. All units of that type are kept, and everything it knows makes each of them more or less likely:
 
-A nuclear blast writes many lines in the kill feed at the same moment. Kills that arrive together are placed together, around the one place that explains them best.
+- A unit seen on the map after the line was written was not meant.
+- One of that type left the map at that very moment, while its neighbours stayed.
+- One of that type has been missing since then, although everything around it is on the map.
+- It was your kill, and that one stands where your point of interest had been resting. The app learns which name in the feed is yours: it writes the aircraft you fly, and what it destroys is where you had been aiming.
+- What one player destroys within a minute or so stands close together. A bomb or a salvo hits one place, not five.
+- Every line needs a unit of its own. With three lines and three places left, it was all three.
+
+As soon as one unit is likely enough, the line is laid at it: *confirmed* or *probable*. When that unit shows up again after all, the line goes back to the open ones and to the next best place, so a wrong guess repairs itself. Until a line is settled, its places are marked "?" on the map and the log says how likely the first one is.
+
+**A gap on the map** counts without any line: a unit that left the map while its neighbours stayed visible for longer than detection lingers, or one that is missing for longer than the app has learned that a living unit needs to appear. This needs no earlier sighting, so it also finds targets destroyed before you joined. Your own side's ground units are always on the map, so there a missing unit is a dead one almost at once.
+
+And whatever you mark yourself counts more than any of this.
 
 What cannot be known stays open: an enemy unit in an area nobody has looked at since you joined is shown as it was at the start of the mission.
 
@@ -47,7 +58,7 @@ What cannot be known stays open: an enemy unit in an area nobody has looked at s
 
 Fuel tanks, ammo stores and tank garages are ordinary mission units with a name in the kill feed and an icon on the map, so the app tracks them in the same way. A depot counts as destroyed when its main building is. The mission repairs it 900 seconds later, and only then (or when the depot is captured) do its air-defence units come back. When nobody saw a building being destroyed, nobody knows when it will be back either: the app then takes back its call five minutes after it last found the building missing.
 
-A kill the app cannot place yet is kept and matched later: as soon as every unit of that type but one has been seen alive since the kill, the remaining one is called *probable* (process of elimination). Until then the places it can still be are listed in the log and, when there are only a few, marked "?" on the map. A unit that shows up again is alive again, whatever was decided before. Units the mission restores on a timer show when they may be back.
+A unit that shows up again is alive again, whatever was decided before. Units the mission restores on a timer show when they may be back.
 
 Icons on the game's map are matched to mission units one to one, nearest first. The game sometimes draws every icon shifted by the same few dozen metres; the app measures that shift from all matched icons and takes it off before matching, so a kill is put on the right unit even then.
 
@@ -75,7 +86,15 @@ Every update the app counts live enemy units inside your chosen blast radius aro
 
 ## Target guide
 
-Your point of interest is one of the icons on the game's map. The app compares it with the mission position of every enemy unit and building that is still standing and shows the way to the nearest one in metres, east-west and north-south, as on the game's map. The shift of the icons described above is taken off first. The guide is only in the main window, not in the mini map.
+Your point of interest is one of the icons on the game's map. The app compares it with the mission position of every enemy unit and building that is still standing and shows the way to the nearest one in metres, east-west and north-south, as on the game's map. When you have clicked a site, it goes through that one: the radar that guides the missiles, other radars, launchers, the rest. A target the point has rested on counts as dealt with, so the next one is suggested without waiting for the hit. The shift of the icons described above is taken off first. The guide is only in the main window, not in the mini map.
+
+## Other screens
+
+The engine does not care who looks at it. The app's window, a tab in your browser and a phone all show the same battle.
+
+- **A phone** gets it from a small web server in the app that only runs when you have switched it on. A full picture of the battle is over a hundred kilobytes, three times a second, so the phone gets it in sections of plain numbers and only those that changed: a few kilobytes. The page itself is about 70 kilobytes, loads a smaller map picture, lets the graphics chip move it and draws again only when something is new.
+- **The browser version** is the same engine compiled to WebAssembly, running inside the page. The game's page allows any website to read it, and the browser asks you first.
+- **Earlier battles** are kept in the same small sections, one or two megabytes for a whole battle.
 
 ## When the window fails
 
@@ -89,11 +108,14 @@ The window is only a view. The battle is followed by the engine, which runs in t
 | The page has not answered for a while | loads it again, then opens a new window |
 | Nothing of this helps | starts itself again, once |
 
-None of it takes the focus away from the game. What failed is kept in `problems.log` in the app's data folder and is part of *Copy diagnostics*.
+None of it takes the focus away from the game. What failed is kept in `problems.log` in the app's data folder and is part of a problem report.
+
+On Linux the window is drawn by WebKitGTK, and some graphics drivers get a white window or a crash out of it. When a start comes to nothing, the next one takes a safer way by itself: without the fast path to the graphics card, then without composition, then drawn by the processor, and in the end in a tab of your own browser.
 
 ## What it cannot do
 
 - Place aiming points for you. The game accepts them only from clicks on its own tactical map, and a program that clicks for you would break its rules.
+- Run on a console. PlayStation and Xbox do not offer the page the app reads.
 - See your aiming points. The game's page has not been seen to report them, only the point of interest.
 - See units that nobody on your team detects.
 - Know the blast radius of each bomb (not in the game files) - you set it.

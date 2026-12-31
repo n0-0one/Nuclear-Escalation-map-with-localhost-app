@@ -153,7 +153,50 @@ async function use(main) {
   await until("the battle to go on after the mini map opened", 10, async () => (await clock()) !== first);
   check(true, "the app goes on after the mini map opened");
   await main.getByRole("button", { name: "Hide", exact: true }).click();
+  await main.keyboard.press("Escape");
+  await phone(main);
+  await report(main);
   check(errors.length === 0, `no errors in the window ${errors.join("; ")}`);
+}
+
+/** Switches the page for phones on and comes in the way a phone does: over the network, with the code. */
+async function phone(main) {
+  await main.getByTitle("Show the map on your phone").click();
+  if (await main.getByText("Connect a phone").count()) await main.getByText("Connect a phone").click();
+  await main.locator(".qr").waitFor({ timeout: 45000 });
+  await main.screenshot({ path: join(out, "phone.png") });
+  const [address, code] = (await main.locator(".share u").allInnerTexts()).map((t) => t.trim());
+  const page = await (await fetch(`http://${address}/phone`)).text();
+  check(page.includes("apple-mobile-web-app"), `the page for phones is at ${address}`);
+  check((await fetch(`http://${address}/api/lite`)).status === 401, "nobody gets in without the code");
+  const { key } = await (await fetch(`http://${address}/api/pair`, { method: "POST", body: JSON.stringify({ code }) })).json();
+  const battle = await (await fetch(`http://${address}/api/lite`, { headers: { "X-Key": key } })).json();
+  check(battle.set.now.link === "battle" && battle.set.convoys, "with the code the battle is there");
+  check((await fetch(`http://${address}/api/cmd`, { method: "POST", headers: { "X-Key": key }, body: JSON.stringify({ cmd: "reset_battle" }) })).status === 403, "a phone cannot change the app");
+  const local = await fetch(`http://localhost:${address.split(":")[1]}/`);
+  check(local.ok && (await local.text()).includes("Nuclear Thunder Live"), "the browser tab on this computer works too");
+  const entry = powershell("(Get-NetFirewallRule -DisplayName 'Nuclear Thunder Live (phones in the home network)' | Get-NetFirewallAddressFilter).RemoteAddress");
+  check(/LocalSubnet/i.test(entry), `Windows' firewall lets in the local network and nobody else (${entry})`);
+  await until("the app to see the visitor", 10, async () => /Connected/.test(await main.locator(".people").innerText()));
+  await main.keyboard.press("Escape");
+}
+
+/** Makes a problem report and looks into it. */
+async function report(main) {
+  await main.getByTitle("Settings").click();
+  await main.getByRole("button", { name: "Report…" }).click();
+  await main.locator(".report textarea").fill("Made by the build.");
+  await main.getByRole("button", { name: "Make the report" }).click();
+  await main.locator(".file").waitFor({ timeout: 20000 });
+  await main.screenshot({ path: join(out, "report.png") });
+  const [name, place] = (await main.locator(".file").innerText()).split("\n");
+  const file = join(place.split(" · ")[0], name);
+  check(existsSync(file), `the report is where it says: ${file}`);
+  const inside = powershell(`Add-Type -A System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::OpenRead('${file}'); $r=[IO.StreamReader]::new($z.GetEntry('report.json').Open()).ReadToEnd(); $z.Dispose(); $r`);
+  const told = JSON.parse(inside);
+  check(told.what_happened === "Made by the build." && /Windows/.test(told.app.computer.os) && told.battle.battle.level, `it knows the system: ${told.app.computer.os}, ${told.app.webview}, ${told.page.graphics}`);
+  powershell(`Remove-Item -LiteralPath '${file}'`);
+  await main.keyboard.press("Escape");
 }
 
 async function uninstall(main) {
