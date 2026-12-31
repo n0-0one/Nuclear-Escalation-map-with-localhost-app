@@ -478,6 +478,7 @@ const HELP: &str = "Nuclear Thunder Live - live map for War Thunder's Nuclear Es
   --safe            Linux: start in a safer way if the window stays white or crashes
   --window          Linux: forget that and start as usual
   --report [text]   write a problem report into your Downloads folder, without opening anything
+  --update          install the newest version, for when no window opens
   --version         say which version this is";
 
 /// A problem report without any window, for when none opens.
@@ -508,6 +509,32 @@ fn complain(problem: &str) {
     eprintln!("{problem}");
 }
 
+/// The Update button for the terminal. Returns the program's exit code.
+fn update(data_root: &Path) -> i32 {
+    let found = match appupdate::check(data_root) {
+        Ok(found) => found,
+        Err(problem) => {
+            eprintln!("{problem}");
+            return 1;
+        }
+    };
+    if !found.newer {
+        println!("{} is the newest version.", found.current);
+        return 0;
+    }
+    println!("This is {}, the newest version is {}. Downloading it...", found.current, found.latest);
+    match appupdate::install(data_root, &|_| {}) {
+        Ok(done) => {
+            println!("{done}");
+            0
+        }
+        Err(problem) => {
+            eprintln!("{problem}");
+            1
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let has = |name: &str| args.iter().any(|a| a == name);
@@ -527,6 +554,9 @@ fn main() {
     };
     if let Some(at) = args.iter().position(|a| a == "--report") {
         return report(&parts, &args[at + 1..].join(" "));
+    }
+    if has("--update") {
+        std::process::exit(update(&parts.data_root));
     }
     let program = Program { context, parts };
     // Without Windows' browser component there can be no window, but the user has a browser.

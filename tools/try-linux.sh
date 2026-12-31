@@ -2,7 +2,8 @@
 # Uses the finished Linux download the way a person would, on a screen nobody sees:
 #   tools/try-linux.sh out/Nuclear-Thunder-Live-Linux.AppImage out/screenshots
 # Opens the window, looks whether something is drawn, makes a problem report, opens
-# the map in a "browser", lets a "phone" in and checks what is left behind.
+# the map in a "browser", lets a "phone" in, and lets a copy that takes itself for an
+# old version install the newest one from GitHub.
 # Needs: Xvfb, a window manager (openbox), dbus-run-session, ImageMagick, curl, python3.
 set -u
 APP=$(realpath "$1"); SHOTS=$(mkdir -p "$2" && realpath "$2"); NAME=${3:-linux}
@@ -56,7 +57,24 @@ else
   echo "  --    no local network here, so no phone"
 fi
 pkill -x nuclear-thunder; sleep 1; wait $TAB 2>/dev/null
+
+# updating: a copy that is told that it is an old one gets the newest published version
+OLD=$APP; case $APP in *.AppImage) OLD=$HOME/Downloads/Copy.AppImage; cp "$APP" "$OLD"; echo "not the published file" >>"$OLD";; esac
+BEFORE=$(sha256sum <"$OLD")
+PATH=$HERE/bin:$PATH NTL_PRETEND_VERSION=1.0.0 "$OLD" --update >"$HERE/update.txt" 2>&1
+NEWEST=$(grep -oE "newest version is [0-9.]+[0-9]" "$HERE/update.txt" | grep -oE "[0-9.]+$")
+check "reaches GitHub and finds the newest version ($NEWEST)" '[ -n "$NEWEST" ]'
+if grep -q "does not list a checksum" "$HERE/update.txt"; then
+  echo "  --    $NEWEST has no download for Linux yet, so there is nothing to install"
+else
+  check "installs it ($(tail -1 "$HERE/update.txt"))" 'grep -q "The new version is starting" "$HERE/update.txt"'
+  check "it is $NEWEST now" '[ "$("$OLD" --version 2>/dev/null | tail -1)" = "$NEWEST" ]'
+  [ "$OLD" = "$APP" ] || check "the file has been replaced" '[ "$BEFORE" != "$(sha256sum <"$OLD")" ]'
+  for _ in $(seq 30); do sleep 1; pgrep -x nuclear-thunder >/dev/null && break; done
+  check "it started by itself" 'pgrep -x nuclear-thunder >/dev/null'
+  pkill -x nuclear-thunder
+fi
 echo "  files it made: $(cd "$HOME" && find . -mindepth 1 -maxdepth 4 | grep -i nuclear | sort | tr '\n' ' ')"
-[ $failed = 0 ] || { echo "--- output"; tail -20 "$HERE/out.txt" "$HERE/report.txt" "$HERE/tab.txt" "$DATA/app.log" 2>/dev/null; }
+[ $failed = 0 ] || { echo "--- output"; tail -20 "$HERE/out.txt" "$HERE/report.txt" "$HERE/tab.txt" "$HERE/update.txt" "$DATA/app.log" 2>/dev/null; }
 rm -rf "$HERE"
 exit $failed

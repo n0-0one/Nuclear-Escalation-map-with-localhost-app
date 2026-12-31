@@ -112,7 +112,7 @@ Removing it in Windows' own settings works too, but keeps your settings and reco
 - **It does not start or the window stays white?** Close it and start it again: the app notices that the last start came to nothing and tries a safer way by itself, in the end a tab in your browser. You can go there directly with `--safe` or `--browser` behind the program's name in a terminal. `--window` makes it forget that.
 - **"Permission denied"** when you open the AppImage: it has to be allowed to run first, `chmod +x Nuclear-Thunder-Live-Linux.AppImage`.
 - **Steam Deck:** use it in Desktop Mode, or open it on your phone and keep the Deck's screen for the game.
-- `--report` writes a [problem report](#if-something-looks-wrong) without opening a window.
+- `--report` writes a [problem report](#if-something-looks-wrong) without opening a window, and `--update` installs the newest version.
 
 ## If something looks wrong
 

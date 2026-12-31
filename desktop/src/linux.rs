@@ -163,7 +163,13 @@ fn clean(value: &str, ours: &str) -> Option<String> {
 
 /// Runs a command as administrator; the desktop asks for the password.
 fn as_administrator(args: &[&str]) -> Result<(), String> {
-    let mut command = std::process::Command::new("pkexec");
+    #[cfg(target_os = "linux")]
+    // SAFETY: only asks who is running this
+    let already = unsafe { libc::geteuid() } == 0;
+    #[cfg(not(target_os = "linux"))]
+    let already = false;
+    let (program, args) = if already { (args[0], &args[1..]) } else { ("pkexec", args) };
+    let mut command = std::process::Command::new(program);
     match without_our_libraries(&mut command).args(args).status() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) if matches!(status.code(), Some(126 | 127)) => Err("The system was not allowed to do it.".into()),
@@ -222,7 +228,8 @@ pub fn remove_again_later(folders: &[&PathBuf]) {
 }
 
 pub fn install_package(file: &Path) -> Result<(), String> {
-    as_administrator(&["apt-get", "install", "-y", &file.display().to_string()])
+    // (the build installs an older one over a newer one to try this out)
+    as_administrator(&["apt-get", "install", "-y", "--allow-downgrades", &file.display().to_string()])
 }
 
 pub fn remove_package() -> Result<(), String> {
