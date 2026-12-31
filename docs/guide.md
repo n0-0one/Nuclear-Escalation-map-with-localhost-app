@@ -120,6 +120,7 @@ Removing it in Windows' own settings works too, but keeps your settings and reco
 
 | | |
 |---|---|
+| **It opens in the browser instead of a window** | Windows has lost Microsoft WebView2, which draws the window. The map works all the same; for the window, install [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) from Microsoft and start the app again. |
 | **Stays on "Game not running"** | Open <http://127.0.0.1:8111> in a browser while the game runs. If nothing appears there either, a firewall or another program is blocking the game's page. |
 | **Friends and enemies are the wrong way round** | The app finds out by itself which colour is yours. If it is wrong, set *Settings → Colour of your side*, and please report it. |
 | **Wrong side or bracket** | Click the battle at the top left and choose them. |

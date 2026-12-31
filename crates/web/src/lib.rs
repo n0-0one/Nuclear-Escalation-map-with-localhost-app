@@ -179,7 +179,7 @@ impl Page {
             "report_save" => {
                 let about = args["about"].clone();
                 let told = serde_json::from_value(args).unwrap_or_default();
-                let made = report::build(told, about, &engine.snapshot(), None, &self.black_box.write_out(), &[])?;
+                let made = report::build(told, about, &engine.snapshot(), None, &self.black_box.write_out(), &[], "")?;
                 let name = format!("Nuclear-Thunder-Live-report-{}.zip", report::stamp(unix));
                 return Ok(json!({ "name": name, "folder": "Downloads", "path": "", "bytes": made.bytes.len(), "files": made.files, "left_out": made.left_out, "data": report::encode(&made.bytes) }).to_string());
             }

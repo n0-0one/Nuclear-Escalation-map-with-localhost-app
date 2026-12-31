@@ -99,6 +99,22 @@ switch ($What) {
     $before = Join-Path (Split-Path $exe) "before.exe"
     Copy-Item (Join-Path $old "Nuclear-Thunder-Live\Nuclear-Thunder-Live.exe") $before
     Try-App $exe @("--takeover", $before)
+    # a Windows without its browser component: no window is possible, so the map comes up in the browser
+    $policy = "HKLM\Software\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder"
+    reg.exe add $policy /v "*" /t REG_SZ /d "C:\nowhere" /f | Out-Null
+    $app = Start-Process -FilePath $exe -PassThru
+    $hello = $null
+    foreach ($try in 1..30) {
+      Start-Sleep -Seconds 1
+      try { $hello = Invoke-RestMethod "http://localhost:8112/api/hello" -TimeoutSec 2; break } catch { }
+    }
+    reg.exe delete $policy /f | Out-Null
+    if (-not $hello.version) { throw "Without WebView2 the app did not show itself in the browser." }
+    if ($app.HasExited) { throw "Without WebView2 the app ended at once." }
+    $page = Invoke-WebRequest "http://localhost:8112/" -TimeoutSec 5
+    if ($page.Content -notmatch "Nuclear Thunder Live") { throw "The page in the browser is not the app's." }
+    Write-Host "ok  without WebView2 the app shows itself in the browser (version $($hello.version))"
+    $app | Stop-Process -Force
   }
   "released" {
     Run-Setup @("/S")

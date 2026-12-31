@@ -15,17 +15,21 @@ use crate::http::{Answer, Request, Server};
 use crate::lite;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Next to the game's own 8111, or one of the seven after it if it is taken.
+/// Next to the game's own 8111, or one of the seven after it if it is taken. The
+/// others are for computers where Windows keeps a whole block of ports for its
+/// virtual machines, and these happen to be in it.
 pub const PORT: u16 = 8112;
-pub const PORTS: u16 = 8;
+pub const PORTS: [(u16, u16); 2] = [(PORT, 8119), (18112, 18115)];
+
+pub fn ports() -> impl Iterator<Item = u16> {
+    PORTS.into_iter().flat_map(|(first, last)| first..=last)
+}
 /// A question without news is answered after this long, so that no router cuts it off.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Still there if it asked within this time.
@@ -139,17 +143,11 @@ struct Shared {
 #[derive(Clone)]
 pub struct Doors(Arc<Shared>);
 
-/// Random letters and digits. Every new `RandomState` draws fresh keys from the system.
+/// Random letters and digits, drawn by the operating system.
 pub fn random(length: usize, digits_only: bool) -> String {
     let alphabet: &[u8] = if digits_only { b"0123456789" } else { b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789" };
-    (0..length)
-        .map(|i| {
-            let mut hasher = RandomState::new().build_hasher();
-            hasher.write_usize(i);
-            hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-            alphabet[(hasher.finish() % alphabet.len() as u64) as usize] as char
-        })
-        .collect()
+    // without a source of chance there must be no key at all, rather than one that can be guessed
+    (0..length).map(|_| alphabet[(getrandom::u64().expect("the system draws random numbers") % alphabet.len() as u64) as usize] as char).collect()
 }
 
 impl Doors {
@@ -190,6 +188,9 @@ impl Doors {
             "share_open" => {
                 *self.0.hint.lock().unwrap() = (self.0.around.prepare)();
                 if let Err(problem) = self.open(true, None) {
+                    // a tab on this computer may still have been using the old port
+                    self.0.open.store(false, Relaxed);
+                    let _ = self.open(false, None);
                     return Some(Err(problem));
                 }
                 self.remember();
@@ -232,7 +233,7 @@ impl Doors {
             std::thread::sleep(Duration::from_millis(60));
         }
         let wished = wish.or(before.map(|b| b.0));
-        let ports = wished.into_iter().chain(PORT..PORT + PORTS);
+        let ports = wished.into_iter().chain(ports());
         let ip = if to_network { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
         for port in ports {
             // Windows lets a second program share a port that somebody listens on.
@@ -335,11 +336,14 @@ fn addresses(port: u16, key: &str) -> Vec<Address> {
     });
     let mut found: Vec<(i32, Ipv4Addr, String)> = Vec::new();
     for adapter in if_addrs::get_if_addrs().unwrap_or_default() {
-        let IpAddr::V4(ip) = adapter.ip() else { continue };
+        let if_addrs::IfAddr::V4(own) = &adapter.addr else { continue };
+        let ip = own.ip;
         if !in_local_network(IpAddr::V4(ip)) || ip.is_loopback() || ip.is_link_local() {
             continue;
         }
-        found.push((likely(ip, &adapter.name, main), ip, adapter.name.clone()));
+        // a network with nobody else in it: a tunnel
+        let alone = own.netmask == Ipv4Addr::BROADCAST;
+        found.push((likely(ip, &adapter.name, main) - if alone { 100 } else { 0 }, ip, adapter.name.clone()));
     }
     found.sort_by(|a, b| b.0.cmp(&a.0));
     let mut out: Vec<Address> = Vec::new();
@@ -357,7 +361,10 @@ fn addresses(port: u16, key: &str) -> Vec<Address> {
 /// their own that no phone can reach.
 fn likely(ip: Ipv4Addr, adapter: &str, main: Option<IpAddr>) -> i32 {
     let name = adapter.to_lowercase();
-    let made_up = ["virtual", "vethernet", "vmware", "vbox", "docker", "wsl", "hyper-v", "tailscale", "zerotier", "radmin", "hamachi", "tun", "tap", "vpn", "br-", "veth", "virbr", "loopback", "bluetooth"];
+    let made_up = [
+        "virtual", "vethernet", "vmware", "vbox", "docker", "podman", "wsl", "hyper-v", "br-", "veth", "virbr", "loopback", "bluetooth", "tailscale", "zerotier", "radmin", "hamachi",
+        "tun", "tap", "vpn", "wireguard", "wg", "ppp", "nord", "proton", "mullvad", "surfshark", "windscribe", "warp",
+    ];
     let mut score = 0;
     if made_up.iter().any(|word| name.contains(word)) || ip.octets()[..3] == [192, 168, 56] {
         score -= 100;
@@ -650,6 +657,9 @@ mod tests {
         let of = |ip: &str, name: &str| likely(ip.parse().unwrap(), name, None);
         assert!(of("192.168.1.20", "Wi-Fi") > of("172.29.0.1", "vEthernet (WSL)"));
         assert!(of("10.0.0.3", "Ethernet") > of("192.168.56.1", "VirtualBox Host-Only"));
+        // with a VPN switched on everything goes out through that, but no phone comes in there
+        let vpn: Ipv4Addr = "10.5.0.2".parse().unwrap();
+        assert!(of("192.168.1.20", "WLAN") > likely(vpn, "NordLynx", Some(IpAddr::V4(vpn))));
     }
 
     #[test]

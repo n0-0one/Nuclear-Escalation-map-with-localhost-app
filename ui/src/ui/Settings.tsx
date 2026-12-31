@@ -1,7 +1,7 @@
 import { recentProblems } from "../health";
 import { APP_VERSION, changelogOpen } from "./Changelog";
 import { signal } from "@preact/signals";
-import { command, isDesktop, isWeb, shell } from "../transport";
+import { command, isDesktop, isWeb, onWindows, shell } from "../transport";
 import { APP_PAGE } from "../web/Connect";
 import { applySettings, core, manifest, prefs, setPref, settings, snapshot, view } from "../store";
 import { settingsOpen } from "./Bar";
@@ -261,7 +261,7 @@ export function SettingsDialog() {
               <p class="hint">
                 {appInfo.value.portable
                   ? "Portable copy: everything this app uses lives in its own folder. Move or delete the folder and that is all."
-                  : "Want everything in one folder? Use the portable version instead of the installer."}
+                  : onWindows && "Want everything in one folder? Use the portable version instead of the installer."}
               </p>
             </>
           )}

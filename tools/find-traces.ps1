@@ -30,7 +30,13 @@ function Find-Registry {
 # the app removes the last things a moment after it has closed
 $deadline = (Get-Date).AddSeconds(60)
 do { Start-Sleep -Seconds 3; $files = @(Find-Files) } while ($files.Count -and (Get-Date) -lt $deadline)
-if ($files.Count) { $files | ForEach-Object { Write-Host "LEFT: $_" }; throw "Uninstalling left $($files.Count) files or folders." }
+if ($files.Count) {
+  foreach ($file in $files) {
+    Write-Host "LEFT: $file"
+    Get-ChildItem $file -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { Write-Host "      with $($_.FullName)" }
+  }
+  throw "Uninstalling left $($files.Count) files or folders."
+}
 Write-Host "No files or folders are left."
 
 $rules = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $name })

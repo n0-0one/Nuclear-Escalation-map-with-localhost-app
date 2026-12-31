@@ -15,7 +15,7 @@ link = ["dep:ureq", "dep:flate2"]
 # Problem reports: remembers what the game said, and packs it into one file.
 report = ["dep:flate2", "dep:zip"]
 # Shows the app in a browser tab and on phones in the same network.
-serve = ["link", "report", "dep:if-addrs", "dep:qrcodegen"]
+serve = ["link", "report", "dep:if-addrs", "dep:qrcodegen", "dep:getrandom"]
 # Development server: hosts the UI in a browser and can stand in for the game.
 dev = ["serve"]
 
@@ -25,6 +25,7 @@ serde_json = "1"
 ureq = { version = "2", default-features = false, optional = true }
 if-addrs = { version = "0.13", optional = true }
 qrcodegen = { version = "1.8", optional = true }
+getrandom = { version = "0.3", optional = true }
 flate2 = { version = "1", optional = true }
 zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 

@@ -1978,6 +1978,7 @@ name = "ntl-engine"
 version = "4.0.0"
 dependencies = [
  "flate2",
+ "getrandom 0.3.4",
  "if-addrs",
  "qrcodegen",
  "serde",

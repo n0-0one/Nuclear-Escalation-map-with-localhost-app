@@ -32,6 +32,8 @@ pub struct Reporter {
     pub about: Box<dyn Fn() -> Value + Send + Sync>,
     /// Files of the app that belong in a report.
     pub files: Vec<PathBuf>,
+    /// The user's own folder, whose name is mostly the user's: it is written as "~".
+    pub home: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Default)]
@@ -85,6 +87,30 @@ pub fn encode(bytes: &[u8]) -> String {
     out
 }
 
+/// The same text with "~" for the user's own folder, in all the ways a path is written.
+fn without_home(text: &str, home: &str) -> String {
+    if home.len() < 4 {
+        return text.to_string(); // "/", or none at all
+    }
+    let mut out = text.to_string();
+    for way in [home.replace('\\', "\\\\"), home.to_string(), home.replace('\\', "/")] {
+        // Windows does not mind capitals
+        let (lower, way) = (out.to_ascii_lowercase(), way.to_ascii_lowercase());
+        if lower.contains(&way) {
+            let mut clean = String::with_capacity(out.len());
+            let mut at = 0;
+            for (from, found) in lower.match_indices(&way) {
+                clean.push_str(&out[at..from]);
+                clean.push('~');
+                at = from + found.len();
+            }
+            clean.push_str(&out[at..]);
+            out = clean;
+        }
+    }
+    out
+}
+
 /// What the picture is, by its first bytes; anything else is left out.
 fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
@@ -119,7 +145,8 @@ pub struct Report {
 }
 
 /// Puts a report together. `battle`: what the game reported, as JSON lines.
-pub fn build(told: Told, about: Value, snapshot: &Snapshot, demo: Option<&Value>, battle: &str, files: &[(String, Vec<u8>)]) -> Result<Report, String> {
+/// `home`: the user's own folder, which does not get into it.
+pub fn build(told: Told, about: Value, snapshot: &Snapshot, demo: Option<&Value>, battle: &str, files: &[(String, Vec<u8>)], home: &str) -> Result<Report, String> {
     let snapshot = serde_json::to_value(snapshot).unwrap_or_default();
     let pick = |names: &[&str]| -> Value { names.iter().map(|n| ((*n).to_string(), snapshot[*n].clone())).collect::<serde_json::Map<_, _>>().into() };
     let counts: Value = ["contacts", "units", "convoys", "alerts", "cues", "suspects", "log"].iter().map(|n| ((*n).to_string(), json!(snapshot[*n].as_array().map_or(0, Vec::len)))).collect::<serde_json::Map<_, _>>().into();
@@ -142,14 +169,16 @@ pub fn build(told: Told, about: Value, snapshot: &Snapshot, demo: Option<&Value>
         names.push(name);
         Ok(())
     };
-    add("report.json".into(), serde_json::to_string_pretty(&report).unwrap_or_default().as_bytes())?;
+    add("report.json".into(), without_home(&serde_json::to_string_pretty(&report).unwrap_or_default(), home).as_bytes())?;
     if !battle.is_empty() {
         add("battle.jsonl".into(), battle.as_bytes())?;
     }
     for (name, bytes) in files {
-        add(name.clone(), &bytes[bytes.len().saturating_sub(512 * 1024)..])?;
+        let end = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(512 * 1024)..]);
+        add(name.clone(), without_home(&end, home).as_bytes())?;
     }
-    let mut room = MOST_BYTES;
+    // the battle packs to about a tenth; what is left is for pictures
+    let mut room = MOST_BYTES.saturating_sub(battle.len() / 6);
     let (mut number, mut left_out) = (0, 0);
     for picture in told.pictures.iter().take(MOST_PICTURES) {
         let Some((bytes, kind)) = decode(&picture.data).and_then(|b| picture_kind(&b).map(|k| (b, k))) else { continue };
@@ -180,7 +209,8 @@ impl Reporter {
     fn save(&self, told: Told) -> Result<Value, String> {
         let files: Vec<(String, Vec<u8>)> = self.files.iter().filter_map(|f| Some((f.file_name()?.to_str()?.to_string(), std::fs::read(f).ok()?))).collect();
         let picture = self.host.picture();
-        let report = build(told, (self.about)(), &picture.snapshot, picture.demo.as_ref(), &self.host.black_box(), &files)?;
+        let home = self.home.as_ref().map(|h| h.display().to_string()).unwrap_or_default();
+        let report = build(told, (self.about)(), &picture.snapshot, picture.demo.as_ref(), &self.host.black_box(), &files, &home)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let name = format!("Nuclear-Thunder-Live-report-{}.zip", stamp(now));
         for folder in &self.folders {
@@ -207,6 +237,15 @@ mod tests {
         assert_eq!(encode(b"hello"), "aGVsbG8=");
         assert_eq!(picture_kind(&decode("iVBORw0KGgo=").unwrap()), Some("png"));
         assert_eq!(picture_kind(b"<svg onload=alert(1)>"), None);
+    }
+
+    #[test]
+    fn the_users_folder_is_not_named() {
+        assert_eq!(without_home(r"at C:\Users\Jan Nowak\AppData and c:\users\jan nowak\x", r"C:\Users\Jan Nowak"), r"at ~\AppData and ~\x");
+        assert_eq!(without_home(r#"{"path":"C:\\Users\\Jan\\x","url":"file:///C:/Users/Jan/y"}"#, r"C:\Users\Jan"), r#"{"path":"~\\x","url":"file:///~/y"}"#);
+        assert_eq!(without_home("GTK: /home/jan/.config missing", "/home/jan"), "GTK: ~/.config missing");
+        assert_eq!(without_home("Łódź /home/jan", ""), "Łódź /home/jan");
+        assert_eq!(without_home("Łódź /root/x", "/root"), "Łódź ~/x");
     }
 
     #[test]

@@ -205,7 +205,9 @@ async function uninstall(main) {
   await main.locator(".removal li").first().waitFor({ timeout: 20000 });
   await sleep(600);
   await main.screenshot({ path: join(out, `uninstall-${basename(exe, ".exe")}.png`) });
-  console.log((await main.locator(".removal li").allInnerTexts()).map((t) => `    ${t.replace(/\s+/g, " ")}`).join("\n"));
+  const plan = (await main.locator(".removal li").allInnerTexts()).map((t) => `    ${t.replace(/\s+/g, " ")}`).join("\n");
+  console.log(plan);
+  if (flags.includes("--use")) check(/firewall/.test(plan), "the entry in the firewall is on the list");
   await main.getByRole("button", { name: "Delete everything" }).click().catch(() => {});
   await until("the app to close", 30, () => exited !== null);
   check(exited === 0, `the app closed by itself (code ${exited})`);

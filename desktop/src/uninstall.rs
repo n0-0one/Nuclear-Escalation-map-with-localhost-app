@@ -187,9 +187,11 @@ pub fn run(places: &Places) -> Result<(), String> {
             Copy::Package => linux::remove_package()?,
             Copy::Loose => return Err("This copy was not installed from a release. Delete its folder yourself.".into()),
         }
-        for folder in places.profile.iter().chain([&places.data, &places.updates]) {
+        let folders: Vec<&PathBuf> = places.profile.iter().chain([&places.data, &places.updates]).collect();
+        for folder in &folders {
             let _ = std::fs::remove_dir_all(folder);
         }
+        linux::remove_again_later(&folders);
         return Ok(());
     }
     // First what can fail: it waits for the app to close, so nothing is lost if it does.
@@ -248,6 +250,10 @@ fn finish(places: &Places) -> Result<(), String> {
         command.env(name, pin);
     }
     if places.portable {
+        // the app deletes these itself in a moment; whatever something still holds on to goes later
+        for (number, file) in places.portable_files().iter().enumerate() {
+            command.env(format!("NTL_OWN_{}", number + 1), file);
+        }
         command.env("NTL_EXE", &places.exe);
     } else {
         command

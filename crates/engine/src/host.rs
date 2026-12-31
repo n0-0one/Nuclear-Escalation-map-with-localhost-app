@@ -304,6 +304,15 @@ impl Host {
         inner.diary.close();
     }
 
+    /// From now on nothing is written any more: the app is being removed.
+    pub fn write_nothing(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.settings_path = None;
+        inner.record_dir = None;
+        inner.recorder = None;
+        inner.diary = Diary::new(None);
+    }
+
     pub fn picture(&self) -> Arc<Picture> {
         self.inner.lock().unwrap().latest.clone()
     }

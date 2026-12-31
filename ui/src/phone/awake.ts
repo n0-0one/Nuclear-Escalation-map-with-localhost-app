@@ -52,8 +52,9 @@ async function hold() {
 }
 
 export function startAwake() {
-  // phones only let a page play something after it has been touched
-  addEventListener("pointerup", () => !lock && (!video || video.paused) && hold());
+  // phones only let a page play something after it has been touched, and they
+  // do not agree on which of these is the touch that counts
+  for (const touch of ["pointerup", "touchend", "click"]) addEventListener(touch, () => !lock && (!video || video.paused) && hold(), { passive: true });
   document.addEventListener("visibilitychange", () => {
     lock = null; // the system takes it back when the page is left
     hold();

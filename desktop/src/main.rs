@@ -189,6 +189,7 @@ fn uninstall_everything(
     let places = places(&app, &state)?;
     // The engine only stops once nothing can go wrong any more: after a failure the app stays usable.
     uninstall::run(&places)?;
+    state.host.write_nothing();
     state.host.stop();
     app.exit(0);
     Ok(())
@@ -454,9 +455,10 @@ impl Parts {
         let host = Host::start(self.pack.clone(), Some(root.join("settings.json")), Some(root.join("recordings")), None, on_snapshot);
         let (portable, source, about_root) = (self.portable, self.pack_source, root.clone());
         let home = std::env::var_os(if cfg!(target_os = "windows") { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-        let folders = home.iter().flat_map(|h| [h.join("Downloads"), h.join("Desktop")]).filter(|f| f.is_dir()).chain([root.join("reports")]).collect();
+        let folders: Vec<PathBuf> = home.iter().flat_map(|h| [h.join("Downloads"), h.join("Desktop")]).filter(|f| f.is_dir()).chain([root.join("reports")]).collect();
         let reporter = Reporter {
             host: host.clone(),
+            home,
             folders,
             about: Box::new(move || system::about(portable, &about_root, source)),
             files: vec![root.join("problems.log"), root.join("app.log"), root.join("start.json")],
@@ -494,8 +496,20 @@ fn report(parts: &Parts, text: &str) {
     host.stop();
 }
 
+/// Says why nothing opens. On Windows there is no console that would show it.
+fn complain(problem: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+        // SAFETY: the text lives until the user has closed the message.
+        unsafe { MessageBoxW(None, &HSTRING::from(problem), w!("Nuclear Thunder Live"), MB_ICONERROR) };
+    }
+    eprintln!("{problem}");
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let has = |name: &str| args.iter().any(|a| a == name);
     if has("--version") {
         return println!("{}", env!("CARGO_PKG_VERSION"));
@@ -506,13 +520,17 @@ fn main() {
     let context = tauri::generate_context!();
     let parts = match Parts::find(&context) {
         Ok(parts) => parts,
-        Err(problem) => panic!("{problem}"),
+        Err(problem) => {
+            complain(&problem);
+            std::process::exit(1);
+        }
     };
     if let Some(at) = args.iter().position(|a| a == "--report") {
         return report(&parts, &args[at + 1..].join(" "));
     }
     let program = Program { context, parts };
-    if has("--browser") {
+    // Without Windows' browser component there can be no window, but the user has a browser.
+    if has("--browser") || (cfg!(target_os = "windows") && tauri::webview_version().is_err()) {
         return tab::run(program);
     }
     #[cfg(target_os = "linux")]

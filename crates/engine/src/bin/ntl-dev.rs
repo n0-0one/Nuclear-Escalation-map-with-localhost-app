@@ -90,7 +90,7 @@ fn main() {
         println!("Playing back {:.0} seconds", tape.span().1 - tape.span().0);
         host.play(tape, arg("--speed", "1").parse().unwrap_or(1.0));
     }
-    let reporter = Reporter { host: host.clone(), folders: vec![std::env::temp_dir().join("ntl-reports")], about: Box::new(|| serde_json::json!({ "version": "development" })), files: Vec::new() };
+    let reporter = Reporter { host: host.clone(), folders: vec![std::env::temp_dir().join("ntl-reports")], about: Box::new(|| serde_json::json!({ "version": "development" })), files: Vec::new(), home: None };
     let around = Around { more: Box::new(move |name, args| reporter.command(name, args)), ..Around::default() };
     let files = Box::new(move |name: &str| Some((std::fs::read(inside(&ui, name)?).ok()?, mime(name).to_string())));
     let doors = Doors::new(host, files, data, "development", given("--key").then(|| arg("--key", "")), around);

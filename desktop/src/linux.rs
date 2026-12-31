@@ -147,8 +147,8 @@ pub fn closed(data_root: &Path, open_for: Duration) {
 /// them. The user's browser must not get to see that.
 pub fn without_our_libraries(command: &mut std::process::Command) -> &mut std::process::Command {
     let Some(ours) = std::env::var_os("APPDIR").map(|d| d.to_string_lossy().trim_end_matches('/').to_string()).filter(|d| d.len() > 1) else { return command };
-    for (name, value) in std::env::vars() {
-        if let Some(rest) = clean(&value, &ours) {
+    for (name, value) in std::env::vars_os() {
+        if let Some(rest) = value.to_str().and_then(|v| clean(v, &ours)) {
             if rest.is_empty() { command.env_remove(&name) } else { command.env(&name, rest) };
         }
     }
@@ -201,6 +201,24 @@ pub fn start(program: &Path) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Updated, but the new version could not be started ({e}). Start it yourself."))
+}
+
+/// The browser component writes its last things only while the window closes. So
+/// somebody waits until this program is gone and removes the same folders once more.
+pub fn remove_again_later(folders: &[&PathBuf]) {
+    const SCRIPT: &str = "n=0; while kill -0 \"$0\" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.2; n=$((n+1)); done; sleep 1; rm -rf -- \"$@\"; sleep 3; rm -rf -- \"$@\"";
+    let mut command = std::process::Command::new("sh");
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let quiet = std::process::Stdio::null;
+    let _ = without_our_libraries(&mut command)
+        .args(["-c", SCRIPT, &std::process::id().to_string()])
+        .args(folders)
+        .current_dir("/")
+        .stdin(quiet())
+        .stdout(quiet())
+        .stderr(quiet())
+        .spawn();
 }
 
 pub fn install_package(file: &Path) -> Result<(), String> {

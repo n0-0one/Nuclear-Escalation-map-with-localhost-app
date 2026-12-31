@@ -4,6 +4,7 @@
 
 import { signal } from "@preact/signals";
 import { Sections } from "./lite";
+import { guest } from "./remote";
 import { liveSnapshot, snapshot, variant, watchingAgain } from "./store";
 import { command } from "./transport";
 import type { Cue, Snapshot } from "./types";
@@ -26,7 +27,8 @@ export const reviewProblem = signal("");
 let moments: Moment[] = [], sections = new Sections(), next = 0;
 
 export async function listBattles() {
-  battles.value = await command<Battle[]>("battles").catch(() => []);
+  // another computer in the network sees the battle that is going on, not the diary
+  battles.value = guest.peek() ? [] : await command<Battle[]>("battles").catch(() => []);
 }
 
 /** The numbers are on the battle's clock; the app's own window counts from now. */

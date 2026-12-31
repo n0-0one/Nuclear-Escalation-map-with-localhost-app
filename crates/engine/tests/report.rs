@@ -34,12 +34,13 @@ fn a_report_brings_the_battle_along() {
     std::thread::sleep(Duration::from_secs(7));
     let folder = std::env::temp_dir().join(format!("ntl-report-test-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("problems.log"), "2026-12-31 something happened\n").unwrap();
+    std::fs::write(folder.join("problems.log"), "2026-12-31 something happened in /home/jan/.cache\n").unwrap();
     let reporter = Reporter {
         host: host.clone(),
         folders: vec![folder.join("problems.log/not-a-folder"), folder.clone()],
         about: Box::new(|| json!({ "version": "9.9.9" })),
         files: vec![folder.join("problems.log"), folder.join("missing.log")],
+        home: Some("/home/jan".into()),
     };
     let told = json!({ "kind": "map", "text": "The map is wrong", "pictures": [{ "name": "a.png", "data": "iVBORw0KGgo=" }, { "name": "evil.html", "data": "PGh0bWw+" }] });
     let done = reporter.command("report_save", &told).unwrap().unwrap();
@@ -52,6 +53,9 @@ fn a_report_brings_the_battle_along() {
     let about: Value = serde_json::from_reader(zip.by_name("report.json").unwrap()).unwrap();
     assert_eq!((about["what_happened"].as_str(), about["app"]["version"].as_str()), (Some("The map is wrong"), Some("9.9.9")));
     assert_eq!(about["battle"]["battle"]["level"], pack.levels[1].id.as_str());
+    let mut noticed = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("problems.log").unwrap(), &mut noticed).unwrap();
+    assert_eq!(noticed, "2026-12-31 something happened in ~/.cache\n", "without the user's name");
     let mut tape = Tape::open(path).unwrap();
     let mut engine = Engine::new(pack.clone());
     while let Some((t, frame)) = tape.next(f64::INFINITY) {

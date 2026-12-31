@@ -28,7 +28,8 @@ window.addEventListener("hashchange", () => {
 });
 
 /** An iPad calls itself a Mac; only its touch screen gives it away. */
-const device = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? "ipad" : "";
+export const secretIpad = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+const device = secretIpad ? "ipad" : "";
 
 let current: AbortController | null = null;
 /** Ends the wait that is going on, so that the next question goes out at once. */
