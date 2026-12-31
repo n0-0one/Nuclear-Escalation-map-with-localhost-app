@@ -2,7 +2,7 @@
 #![cfg(feature = "serve")]
 
 use ntl_engine::host::Host;
-use ntl_engine::serve::Doors;
+use ntl_engine::serve::{Around, Doors};
 use ntl_engine::Pack;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -18,7 +18,7 @@ fn app() -> (Doors, u16) {
         "phone.html" => Some((b"for phones".to_vec(), "text/html".to_string())),
         _ => None,
     });
-    let doors = Doors::new(host, files, data, "1.2.3", None);
+    let doors = Doors::new(host, files, data, "1.2.3", None, Around::default());
     let port = doors.open(true, Some(0)).unwrap();
     (doors, port)
 }

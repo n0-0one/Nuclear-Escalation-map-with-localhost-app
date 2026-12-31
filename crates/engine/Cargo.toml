@@ -13,7 +13,7 @@ default = ["link"]
 # HTTP client for the game's local telemetry port.
 link = ["dep:ureq"]
 # Shows the app in a browser tab and on phones in the same network.
-serve = ["link", "dep:tiny_http", "dep:if-addrs"]
+serve = ["link", "dep:if-addrs", "dep:qrcodegen"]
 # Development server: hosts the UI in a browser and can stand in for the game.
 dev = ["serve"]
 
@@ -21,8 +21,8 @@ dev = ["serve"]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", default-features = false, optional = true }
-tiny_http = { version = "0.12", optional = true }
 if-addrs = { version = "0.13", optional = true }
+qrcodegen = { version = "1.8", optional = true }
 
 [[bin]]
 name = "ntl-dev"

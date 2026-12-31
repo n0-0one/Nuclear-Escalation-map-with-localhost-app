@@ -425,3 +425,22 @@ button.danger, .row-info button.danger, .dialog footer button.danger { backgroun
 .removal em { font-style: normal; color: var(--ink-2); white-space: nowrap; }
 .removal li.warn { background: rgba(255, 159, 10, 0.14); }
 .removal li.warn b { color: var(--orange); }
+
+/* ------------------------------------------------------------- on your phone */
+.tool.here { color: var(--green); }
+.dialog.share { width: min(520px, 92vw); }
+.share .lead { padding: 4px 6px 14px; font-size: 15px; color: var(--ink-2); }
+.share .wide { width: 100%; padding: 12px; border-radius: 11px; text-align: center; font-weight: 600; background: var(--blue); }
+.share .wide:disabled { opacity: 0.6; }
+.connect { display: grid; grid-template-columns: 200px 1fr; gap: 20px; align-items: center; padding: 4px 6px 8px; }
+.qr { width: 200px; height: 200px; border-radius: 10px; display: block; }
+.connect ol { margin: 0; padding: 0 0 0 20px; display: grid; gap: 12px; font-size: 15px; }
+.connect b { white-space: nowrap; }
+.connect li::marker { color: var(--ink-3); font-weight: 600; }
+.people { display: flex; align-items: center; gap: 9px; padding: 10px 6px 12px; color: var(--ink-2); font-weight: 600; }
+.people i { width: 9px; height: 9px; border-radius: 50%; background: var(--orange); animation: breathe 1.6s infinite; }
+.people.on { color: var(--green); }
+.people.on i { background: var(--green); animation: none; }
+.share u { text-decoration: none; color: var(--ink); font-weight: 600; user-select: all; }
+.share .help { margin: 10px 0 0; padding: 0 6px 0 24px; display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+@media (max-width: 520px) { .connect { grid-template-columns: 1fr; justify-items: center; } }

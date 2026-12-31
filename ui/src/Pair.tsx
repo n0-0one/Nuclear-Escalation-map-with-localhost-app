@@ -1,6 +1,7 @@
 // Shown on another device that has not been let in yet: type in the code from the app.
 
 import { useState } from "preact/hooks";
+import "./pair.css";
 import { pair } from "./remote";
 
 export function Pair() {

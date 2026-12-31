@@ -1,6 +1,8 @@
 // The row floating at the top of the map: what battle this is, what to
 // show, and the few global buttons.
 
+import { guest } from "../remote";
+import { phoneHere, shareOpen } from "./Share";
 import { signal } from "@preact/signals";
 import { applySettings, core, FILTERS, isLive, pickFilter, prefs, setPref, settings, snapshot, toggleLayer, view, level } from "../store";
 import { coverStats, terrainReady } from "../map/cover";
@@ -252,8 +254,9 @@ export function Bar() {
           <button class={`tool material ${openPopover.value === "layers" ? "open" : ""}`} title="Overlays" onClick={() => toggle("layers")}>{Icon.layers}</button>
           {openPopover.value === "layers" && <LayersPopover />}
         </div>
+        {!guest.value && <button class={`tool material ${phoneHere.value ? "here" : ""}`} title={phoneHere.value ? "A phone is connected" : "Show the map on your phone"} onClick={() => (shareOpen.value = true)}>{Icon.phone}</button>}
         <button class={`tool material ${prefs.value.rail ? "open" : ""}`} title="Side panel" onClick={() => setPref({ rail: !prefs.value.rail })}>{Icon.sidebar}</button>
-        <button class="tool material" title="Settings" onClick={() => ((settingsOpen.value = true), quietCheck())}>{Icon.gear}</button>
+        {!guest.value && <button class="tool material" title="Settings" onClick={() => ((settingsOpen.value = true), quietCheck())}>{Icon.gear}</button>}
       </div>
     </div>
   );

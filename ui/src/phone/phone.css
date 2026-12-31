@@ -101,14 +101,6 @@ nav i { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px
 .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-top: 14px; }
 .actions button { min-height: 46px; border-radius: 13px; background: var(--fill); text-align: center; font-size: 14px; font-weight: 600; }
 
-.pair { height: 100%; display: grid; align-content: center; justify-items: center; gap: 18px; padding: 24px; text-align: center; }
-.pair h1 { font-size: 26px; font-weight: 700; }
-.pair p { max-width: 34ch; color: var(--ink-2); }
-.pair input { width: 230px; padding: 12px 0; border-radius: 16px; border: 1px solid var(--line); background: var(--fill); color: var(--ink); font: 700 34px/1.2 inherit; letter-spacing: 0.18em; text-align: center; -webkit-user-select: text; user-select: text; }
-.pair button { min-height: 50px; padding: 0 34px; border-radius: 25px; background: var(--blue); font-weight: 600; }
-.pair button:disabled { opacity: 0.45; }
-.pair .problem { color: var(--orange); }
-
 /* Tablets, and phones held sideways: the panel stands at the side. */
 @media (min-width: 700px) {
   .panel { left: auto; right: 0; top: 0; height: auto; width: min(360px, 44%); border-radius: 0; border-top: 0; border-left: 1px solid var(--line); transform: none; padding-top: var(--top); padding-right: env(safe-area-inset-right, 0px); }

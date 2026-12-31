@@ -12,6 +12,8 @@ pub mod feed;
 pub mod geo;
 #[cfg(feature = "link")]
 pub mod host;
+#[cfg(feature = "serve")]
+pub mod http;
 pub mod ident;
 pub mod keep;
 pub mod ledger;

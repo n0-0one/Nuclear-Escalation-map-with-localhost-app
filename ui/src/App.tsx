@@ -11,6 +11,9 @@ import { closeSettings, SettingsDialog } from "./ui/Settings";
 import { announceUpdate, Changelog, changelogOpen } from "./ui/Changelog";
 import { HoverCard, Sidebar } from "./ui/Sidebar";
 import { Safe } from "./ui/Safe";
+import { ShareDialog, shareOpen, watchShare } from "./ui/Share";
+import { guest, line } from "./remote";
+import { Pair } from "./Pair";
 import { cancelUninstall, UninstallDialog } from "./ui/Uninstall";
 
 const cursor = signal<[number, number] | null>(null);
@@ -60,6 +63,11 @@ function useShortcuts() {
   useEffect(() => {
     startUpdateChecks();
     announceUpdate();
+    if (isDesktop) watchShare();
+    else {
+      // only the player's own computer may let others in
+      const stop = line.subscribe((state) => state === "on" && !guest.peek() && (setTimeout(() => stop()), watchShare()));
+    }
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (isDesktop && event.ctrlKey && !event.altKey && /^[-+=0_]$/.test(event.key)) {
@@ -69,8 +77,8 @@ function useShortcuts() {
         event.preventDefault();
         return;
       }
-      if (event.key === "Escape" && (settingsOpen.value || changelogOpen.value || cancelUninstall())) {
-        changelogOpen.value = false;
+      if (event.key === "Escape" && (settingsOpen.value || changelogOpen.value || shareOpen.value || cancelUninstall())) {
+        changelogOpen.value = shareOpen.value = false;
         closeSettings();
         return;
       }
@@ -114,6 +122,7 @@ function Readout() {
 export function App() {
   useAlertTone();
   useShortcuts();
+  if (line.value === "key") return <Pair />;
   return (
     <div class="app" onPointerDownCapture={(e) => !(e.target as HTMLElement).closest(".anchor") && openPopover.value && (openPopover.value = null)}>
       <Safe name="Map"><MapView onCursor={(world) => (cursor.value = world)} /></Safe>
@@ -124,6 +133,7 @@ export function App() {
       <Safe name="Readout"><Readout /></Safe>
       <div class="banners">
         {loadError.value && <div class="banner error material">{loadError.value}</div>}
+        {line.value === "lost" && <div class="banner error material">The app does not answer. Is it still running{guest.value ? " on the PC, and is this device in the same Wi-Fi" : ""}? This page connects again by itself.</div>}
         {/* updating restarts the app too, and brings the newest map data along */}
         {!loadError.value && !bannerShown.value && !fighting.value && notice.value && (
           <div class="banner material">
@@ -136,6 +146,7 @@ export function App() {
       </div>
       <Safe name="Settings"><SettingsDialog /></Safe>
       <Safe name="Changelog"><Changelog /></Safe>
+      <Safe name="Phone"><ShareDialog /></Safe>
       <Safe name="Uninstall"><UninstallDialog /></Safe>
     </div>
   );

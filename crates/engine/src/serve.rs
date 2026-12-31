@@ -11,27 +11,25 @@
 //! talks to the app, and only the app reads the game's page.
 
 use crate::host::Host;
+use crate::http::{Answer, Request, Server};
 use crate::lite;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
-use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tiny_http::{Header, Method, Request, Response, Server};
 
 /// Next to the game's own 8111, or one of the seven after it if it is taken.
 pub const PORT: u16 = 8112;
-const PORTS: u16 = 8;
+pub const PORTS: u16 = 8;
 /// A question without news is answered after this long, so that no router cuts it off.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Still there if it asked within this time.
 const PRESENT: Duration = Duration::from_secs(28);
-const MOST_AT_ONCE: usize = 64;
 /// Wrong codes before the code is changed.
 const WRONG_CODES: u32 = 8;
 /// What another device may ask the engine to do.
@@ -45,6 +43,34 @@ pub struct Address {
     pub ip: String,
     /// The network adapter's name, to tell several apart.
     pub name: String,
+    /// What to open on the phone, key included.
+    pub url: String,
+    /// The same as a QR code: its width in squares, and the dark ones as an SVG path.
+    pub qr: (i32, String),
+}
+
+/// What stays the same when the app is started again: the phone that was
+/// connected yesterday finds the app again without another scan.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memory {
+    pub key: String,
+    pub open: bool,
+    pub port: u16,
+}
+
+/// What the program around the page takes care of.
+pub struct Around {
+    /// Called before other devices are let in, for example to ask Windows'
+    /// firewall. Returns what may still keep them out.
+    pub prepare: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    pub remember: Box<dyn Fn(&Memory) + Send + Sync>,
+}
+
+impl Default for Around {
+    fn default() -> Around {
+        Around { prepare: Box::new(|| None), remember: Box::new(|_| {}) }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +92,8 @@ pub struct Status {
     /// Best guess first.
     pub addresses: Vec<Address>,
     pub devices: Vec<Device>,
+    /// What may keep other devices out.
+    pub hint: Option<String>,
 }
 
 struct Seen {
@@ -90,18 +118,19 @@ struct Shared {
     run: String,
     open: AtomicBool,
     stopping: AtomicBool,
-    busy: AtomicUsize,
     key: Mutex<String>,
     code: Mutex<(String, u32)>,
     devices: Mutex<Vec<Seen>>,
     board: Mutex<Board>,
+    around: Around,
+    hint: Mutex<Option<String>>,
+    /// The open port, and whether it is open to the network.
+    listening: Mutex<Option<(Server, bool)>>,
 }
 
-pub struct Doors {
-    shared: Arc<Shared>,
-    /// The open port, and whether it is open to the network.
-    listening: Mutex<Option<(Arc<Server>, u16, bool)>>,
-}
+/// The page and everybody it lets in.
+#[derive(Clone)]
+pub struct Doors(Arc<Shared>);
 
 /// Random letters and digits. Every new `RandomState` draws fresh keys from the system.
 pub fn random(length: usize, digits_only: bool) -> String {
@@ -118,40 +147,74 @@ pub fn random(length: usize, digits_only: bool) -> String {
 
 impl Doors {
     /// `files` hands out the interface, `pack` is the folder with the map data.
-    pub fn new(host: Host, files: Files, pack: PathBuf, version: &str, key: Option<String>) -> Doors {
+    pub fn new(host: Host, files: Files, pack: PathBuf, version: &str, key: Option<String>, around: Around) -> Doors {
         let key = key.filter(|k| k.len() >= 16).unwrap_or_else(|| random(24, false));
-        Doors {
-            shared: Arc::new(Shared {
-                host,
-                files,
-                pack,
-                version: version.to_string(),
-                run: random(8, false),
-                open: AtomicBool::new(false),
-                stopping: AtomicBool::new(false),
-                busy: AtomicUsize::new(0),
-                key: Mutex::new(key),
-                code: Mutex::new((random(6, true), 0)),
-                devices: Mutex::new(Vec::new()),
-                board: Mutex::new(Board::default()),
-            }),
+        Doors(Arc::new(Shared {
+            host,
+            files,
+            pack,
+            version: version.to_string(),
+            run: random(8, false),
+            open: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+            key: Mutex::new(key),
+            code: Mutex::new((random(6, true), 0)),
+            devices: Mutex::new(Vec::new()),
+            board: Mutex::new(Board::default()),
+            around,
+            hint: Mutex::new(None),
             listening: Mutex::new(None),
+        }))
+    }
+
+    /// What the interface can ask for. None: not something this part does.
+    pub fn command(&self, name: &str) -> Option<Result<Value, String>> {
+        match name {
+            "share_status" => {}
+            "share_open" => {
+                *self.0.hint.lock().unwrap() = (self.0.around.prepare)();
+                if let Err(problem) = self.open(true, None) {
+                    return Some(Err(problem));
+                }
+                self.remember();
+            }
+            "share_close" => {
+                self.close_to_network();
+                self.remember();
+            }
+            "share_forget" => {
+                self.forget_devices();
+                self.remember();
+            }
+            _ => return None,
         }
+        Some(Ok(json!(self.status())))
+    }
+
+    fn remember(&self) {
+        let shared = &self.0;
+        let memory = Memory { key: shared.key.lock().unwrap().clone(), open: shared.open.load(Relaxed), port: self.port().unwrap_or(0) };
+        (shared.around.remember)(&memory);
     }
 
     /// Opens the page for this computer only, or for the whole local network.
     /// Returns the port.
     pub fn open(&self, to_network: bool, wish: Option<u16>) -> Result<u16, String> {
-        let mut listening = self.listening.lock().unwrap();
-        let before = listening.as_ref().map(|(_, port, network)| (*port, *network));
-        self.shared.open.store(to_network, Relaxed);
+        let mut listening = self.0.listening.lock().unwrap();
+        let before = listening.as_ref().map(|(server, network)| (server.port(), *network));
+        if to_network {
+            self.0.open.store(true, Relaxed);
+        }
         if let Some((port, true)) = before {
             return Ok(port); // already open that wide; `open` decides who gets in
         }
         if let (Some((port, _)), false) = (before, to_network) {
             return Ok(port);
         }
-        close(listening.take());
+        if let Some((server, _)) = listening.take() {
+            server.close();
+            std::thread::sleep(Duration::from_millis(60));
+        }
         let wished = wish.or(before.map(|b| b.0));
         let ports = wished.into_iter().chain(PORT..PORT + PORTS);
         let ip = if to_network { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
@@ -160,28 +223,10 @@ impl Doors {
             if TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_millis(150)).is_ok() {
                 continue;
             }
-            let Ok(server) = Server::http((ip, port)) else { continue };
-            let port = server.server_addr().to_ip().map_or(port, |a| a.port());
-            let server = Arc::new(server);
-            let (shared, ours) = (self.shared.clone(), server.clone());
-            std::thread::Builder::new()
-                .name("ntl-page".into())
-                .spawn(move || {
-                    for request in ours.incoming_requests() {
-                        if shared.busy.fetch_add(1, Relaxed) >= MOST_AT_ONCE {
-                            shared.busy.fetch_sub(1, Relaxed);
-                            let _ = request.respond(Response::empty(503));
-                            continue;
-                        }
-                        let shared = shared.clone();
-                        let _ = std::thread::Builder::new().name("ntl-answer".into()).spawn(move || {
-                            shared.answer(request);
-                            shared.busy.fetch_sub(1, Relaxed);
-                        });
-                    }
-                })
-                .map_err(|e| e.to_string())?;
-            *listening = Some((server, port, to_network));
+            let doors = self.clone();
+            let Ok(server) = Server::start(ip, port, Arc::new(move |request: &Request| doors.answer(request))) else { continue };
+            let port = server.port();
+            *listening = Some((server, to_network));
             return Ok(port);
         }
         Err("No free port was found for the page.".into())
@@ -189,80 +234,99 @@ impl Doors {
 
     /// Nobody from the network gets in any more; this computer still does.
     pub fn close_to_network(&self) {
-        self.shared.open.store(false, Relaxed);
-        self.shared.devices.lock().unwrap().clear();
-        let mut listening = self.listening.lock().unwrap();
-        if listening.as_ref().is_some_and(|l| l.2) {
-            let port = listening.as_ref().map(|l| l.1);
-            close(listening.take());
+        self.0.open.store(false, Relaxed);
+        self.0.devices.lock().unwrap().clear();
+        let mut listening = self.0.listening.lock().unwrap();
+        if let Some((server, _)) = listening.take_if(|l| l.1) {
+            let port = server.port();
+            server.close();
             drop(listening);
-            let _ = self.open(false, port);
+            std::thread::sleep(Duration::from_millis(60));
+            let _ = self.open(false, Some(port));
         }
     }
 
     pub fn stop(&self) {
-        self.shared.stopping.store(true, Relaxed);
-        close(self.listening.lock().unwrap().take());
+        self.0.stopping.store(true, Relaxed);
+        if let Some((server, _)) = self.0.listening.lock().unwrap().take() {
+            server.close();
+        }
     }
 
     /// A new key and code: every phone has to be connected again.
     pub fn forget_devices(&self) -> String {
         let key = random(24, false);
-        *self.shared.key.lock().unwrap() = key.clone();
-        *self.shared.code.lock().unwrap() = (random(6, true), 0);
-        self.shared.devices.lock().unwrap().clear();
+        *self.0.key.lock().unwrap() = key.clone();
+        *self.0.code.lock().unwrap() = (random(6, true), 0);
+        self.0.devices.lock().unwrap().clear();
         key
     }
 
     pub fn port(&self) -> Option<u16> {
-        self.listening.lock().unwrap().as_ref().map(|l| l.1)
+        self.0.listening.lock().unwrap().as_ref().map(|l| l.0.port())
     }
 
     pub fn status(&self) -> Status {
-        let shared = &self.shared;
+        let shared = &self.0;
         let open = shared.open.load(Relaxed);
+        let (port, key) = (self.port().unwrap_or(PORT), shared.key.lock().unwrap().clone());
         let devices = shared.devices.lock().unwrap().iter().map(|d| Device { name: d.name.clone(), ip: d.ip.to_string(), here: d.at.elapsed() < PRESENT }).collect();
         Status {
             open,
-            port: self.port().unwrap_or(PORT),
-            key: shared.key.lock().unwrap().clone(),
+            port,
             code: shared.code.lock().unwrap().0.clone(),
-            addresses: if open { addresses() } else { Vec::new() },
+            addresses: if open { addresses(port, &key) } else { Vec::new() },
+            key,
             devices,
+            hint: shared.hint.lock().unwrap().clone().filter(|_| open),
         }
     }
 }
 
-/// The thread that waits for visitors only notices when somebody knocks.
-fn close(listening: Option<(Arc<Server>, u16, bool)>) {
-    if let Some((server, port, _)) = listening {
-        server.unblock();
-        drop(server);
-        let _ = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_millis(200));
-        std::thread::sleep(Duration::from_millis(60));
+/// The dark squares of a QR code as one SVG path.
+fn qr(text: &str) -> (i32, String) {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    let Ok(code) = QrCode::encode_text(text, QrCodeEcc::Medium) else { return (0, String::new()) };
+    let mut path = String::new();
+    for y in 0..code.size() {
+        let mut x = 0;
+        while x < code.size() {
+            let from = x;
+            while x < code.size() && code.get_module(x, y) {
+                x += 1;
+            }
+            if x > from {
+                path.push_str(&format!("M{from} {y}h{w}v1h-{w}z", w = x - from));
+            } else {
+                x += 1;
+            }
+        }
     }
+    (code.size(), path)
 }
 
 /// Addresses other devices can reach this computer at, the likeliest first.
-pub fn addresses() -> Vec<Address> {
+fn addresses(port: u16, key: &str) -> Vec<Address> {
     // the one the way out of the network leads through; nothing is sent
     let main = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok().and_then(|socket| {
         socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
         Some(socket.local_addr().ok()?.ip())
     });
-    let mut found: Vec<(i32, Address)> = Vec::new();
+    let mut found: Vec<(i32, Ipv4Addr, String)> = Vec::new();
     for adapter in if_addrs::get_if_addrs().unwrap_or_default() {
         let IpAddr::V4(ip) = adapter.ip() else { continue };
         if !in_local_network(IpAddr::V4(ip)) || ip.is_loopback() || ip.is_link_local() {
             continue;
         }
-        found.push((likely(ip, &adapter.name, main), Address { ip: ip.to_string(), name: adapter.name.clone() }));
+        found.push((likely(ip, &adapter.name, main), ip, adapter.name.clone()));
     }
     found.sort_by(|a, b| b.0.cmp(&a.0));
     let mut out: Vec<Address> = Vec::new();
-    for (_, address) in found {
-        if out.iter().all(|a| a.ip != address.ip) {
-            out.push(address);
+    for (_, ip, name) in found {
+        let ip = ip.to_string();
+        if out.iter().all(|a| a.ip != ip) {
+            let url = format!("http://{ip}:{port}/#k={key}");
+            out.push(Address { qr: qr(&url), ip, name, url });
         }
     }
     out
@@ -303,27 +367,13 @@ enum Caller {
     Nobody,
 }
 
-fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
-    request.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str())
-}
-
-fn field(name: &str, value: &str) -> Header {
-    Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a valid header")
-}
-
-fn query<'a>(url: &'a str, name: &str) -> Option<&'a str> {
-    url.split_once('?')?.1.split('&').find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v))
-}
-
 /// Compares without telling by the time it takes how much was right.
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
-type Answer = Response<std::io::Cursor<Vec<u8>>>;
-
 fn text(status: u16, kind: &str, body: impl Into<Vec<u8>>) -> Answer {
-    Response::from_data(body).with_status_code(status).with_header(field("Content-Type", kind)).with_header(field("Cache-Control", "no-cache"))
+    Answer::new(status, body).with("Content-Type", kind).with("Cache-Control", "no-cache")
 }
 
 fn json_answer(status: u16, value: &Value) -> Answer {
@@ -368,55 +418,57 @@ fn device_name(agent: &str, says: Option<&str>) -> String {
     name.to_string()
 }
 
-impl Shared {
+impl Doors {
     fn caller(&self, request: &Request) -> Caller {
-        let Some(peer) = request.remote_addr().map(|a| a.ip()) else { return Caller::Nobody };
+        let peer = request.peer;
         // A page on the internet can point its own name at this computer; then it
         // is that name the browser asks for.
-        let host = header(request, "Host").unwrap_or("");
+        let host = request.header("Host").unwrap_or("");
         let host = host.rsplit_once(':').map_or(host, |(name, _)| name);
         if peer.is_loopback() {
             return if matches!(host, "localhost" | "127.0.0.1") { Caller::Local } else { Caller::Nobody };
         }
-        let known = self.open.load(Relaxed) && in_local_network(peer) && host.parse::<Ipv4Addr>().is_ok();
+        let known = self.0.open.load(Relaxed) && in_local_network(peer) && host.parse::<Ipv4Addr>().is_ok();
         if known { Caller::Guest(peer) } else { Caller::Nobody }
     }
 
-    fn answer(&self, mut request: Request) {
-        let answer = self.respond(&mut request);
-        let answer = answer.with_header(field("X-Content-Type-Options", "nosniff")).with_header(field("Referrer-Policy", "no-referrer")).with_header(field("Cross-Origin-Resource-Policy", "same-origin"));
-        let _ = request.respond(answer);
+    fn answer(&self, request: &Request) -> Answer {
+        self.respond(request).with("X-Content-Type-Options", "nosniff").with("Referrer-Policy", "no-referrer").with("Cross-Origin-Resource-Policy", "same-origin")
     }
 
-    fn respond(&self, request: &mut Request) -> Answer {
+    fn respond(&self, request: &Request) -> Answer {
         let caller = self.caller(request);
         if caller == Caller::Nobody {
             return text(403, "text/plain; charset=utf-8", "This page is only for this computer and for devices the player has allowed.");
         }
-        let url = request.url().to_string();
-        let path = url.split(['?', '#']).next().unwrap_or("/").to_string();
+        let path = request.path();
         if let Some(rest) = path.strip_prefix("/api/") {
-            return self.api(request, &caller, rest, &url);
+            return self.api(request, &caller, rest);
         }
-        if !matches!(request.method(), Method::Get | Method::Head) {
-            return Response::from_data(Vec::new()).with_status_code(405);
+        if !matches!(request.method.as_str(), "GET" | "HEAD") {
+            return Answer::new(405, "");
         }
         if let Some(rest) = path.strip_prefix("/pack/") {
             return self.pack_file(request, rest);
         }
-        let agent = header(request, "User-Agent").unwrap_or("");
+        let agent = request.header("User-Agent").unwrap_or("");
         let handheld = ["iPhone", "iPad", "Android", "Mobile"].iter().any(|word| agent.contains(word));
-        let name = match path.as_str() {
+        let name = match path {
             "/" if handheld => "phone.html",
             "/" | "/full" => "index.html",
             "/phone" => "phone.html",
             other => other.trim_start_matches('/'),
         };
-        match (self.files)(name) {
+        match (self.0.files)(name) {
             Some((bytes, kind)) => {
                 // these names change with their content
                 let keep = if name.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-                Response::from_data(bytes).with_header(field("Content-Type", &kind)).with_header(field("Cache-Control", keep))
+                let answer = Answer::new(200, bytes).with("Content-Type", kind.as_str()).with("Cache-Control", keep);
+                if kind.starts_with("text/html") {
+                    answer.with("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+                } else {
+                    answer
+                }
             }
             None => text(404, "text/plain", "Not found"),
         }
@@ -424,69 +476,69 @@ impl Shared {
 
     /// Map data. Phones keep it and only ask whether it has changed.
     fn pack_file(&self, request: &Request, name: &str) -> Answer {
-        let Some(file) = inside(&self.pack, name) else { return text(400, "text/plain", "") };
+        let Some(file) = inside(&self.0.pack, name) else { return text(400, "text/plain", "") };
         let Ok(about) = std::fs::metadata(&file) else { return text(404, "text/plain", "Not found") };
         let changed = about.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
         let tag = format!("\"{:x}-{:x}\"", about.len(), changed);
-        if header(request, "If-None-Match") == Some(tag.as_str()) {
-            return Response::from_data(Vec::new()).with_status_code(304).with_header(field("ETag", &tag));
+        if request.header("If-None-Match") == Some(tag.as_str()) {
+            return Answer::new(304, "").with("ETag", tag);
         }
         match std::fs::read(&file) {
-            Ok(bytes) => text(200, mime(name), bytes).with_header(field("ETag", &tag)),
+            Ok(bytes) => text(200, mime(name), bytes).with("ETag", tag),
             Err(_) => text(404, "text/plain", "Not found"),
         }
     }
 
-    fn api(&self, request: &mut Request, caller: &Caller, what: &str, url: &str) -> Answer {
+    fn api(&self, request: &Request, caller: &Caller, what: &str) -> Answer {
+        let sent = request.method == "POST";
         let guest = match caller {
             Caller::Guest(ip) => Some(*ip),
             _ => None,
         };
         // Another page in the same browser may send, but never read, and never from here.
-        if let (None, Some(origin)) = (guest, header(request, "Origin")) {
+        if let (None, Some(origin)) = (guest, request.header("Origin")) {
             let name = origin.strip_prefix("http://").and_then(|o| o.split(':').next());
             if !matches!(name, Some("localhost" | "127.0.0.1")) {
                 return json_answer(403, &json!({"error": "Not from this page"}));
             }
         }
         if what == "hello" {
-            return json_answer(200, &json!({ "version": self.version, "run": self.run, "guest": guest.is_some(), "known": guest.is_none() || self.has_key(request) }));
+            return json_answer(200, &json!({ "version": self.0.version, "run": self.0.run, "guest": guest.is_some(), "known": guest.is_none() || self.has_key(request) }));
         }
-        if what == "pair" && *request.method() == Method::Post {
+        if what == "pair" && sent {
             return self.pair(request);
         }
         if let Some(ip) = guest {
             if !self.has_key(request) {
                 return json_answer(401, &json!({"error": "Scan the code in the app again"}));
             }
-            self.note_device(ip, request, url);
+            self.note_device(ip, request);
         }
         let since = || {
-            let same_run = query(url, "run") == Some(self.run.as_str());
-            query(url, "since").and_then(|s| s.parse::<u64>().ok()).filter(|_| same_run).unwrap_or(0)
+            let same_run = request.query("run") == Some(self.0.run.as_str());
+            request.query("since").and_then(|s| s.parse::<u64>().ok()).filter(|_| same_run).unwrap_or(0)
         };
         match what {
             // the whole picture, for a browser on this computer
             "live" => {
                 let version = self.wait(since());
-                let picture = self.host.picture();
-                text(200, "application/json", format!("{{\"run\":\"{}\",\"version\":{version},\"snapshot\":{}}}", self.run, picture.text))
+                let picture = self.0.host.picture();
+                text(200, "application/json", format!("{{\"run\":\"{}\",\"version\":{version},\"snapshot\":{}}}", self.0.run, picture.text))
             }
             "lite" => {
                 let since = since();
                 self.wait(since);
                 text(200, "application/json", self.changes(since))
             }
-            "snapshot" => text(200, "application/json", self.host.picture().text.as_bytes().to_vec()),
-            "cmd" if *request.method() == Method::Post => {
-                let mut body = String::new();
-                let _ = request.as_reader().take(1 << 20).read_to_string(&mut body);
-                let parsed: Value = serde_json::from_str(&body).unwrap_or_default();
+            "snapshot" => text(200, "application/json", self.0.host.picture().text.as_bytes().to_vec()),
+            "cmd" if sent => {
+                let parsed: Value = serde_json::from_slice(&request.body).unwrap_or_default();
                 let name = parsed.get("cmd").and_then(Value::as_str).unwrap_or("");
                 if guest.is_some() && !GUEST_COMMANDS.contains(&name) {
                     return json_answer(403, &json!({"error": "Only the app itself can do that"}));
                 }
-                json_answer(200, &match self.host.command(name, parsed.get("args").cloned().unwrap_or_default()) {
+                let done = self.command(name).unwrap_or_else(|| self.0.host.command(name, parsed.get("args").cloned().unwrap_or_default()));
+                json_answer(200, &match done {
                     Ok(value) => json!({ "ok": value }),
                     Err(error) => json!({ "error": error }),
                 })
@@ -496,18 +548,16 @@ impl Shared {
     }
 
     fn has_key(&self, request: &Request) -> bool {
-        header(request, "X-Key").is_some_and(|key| same(key, &self.key.lock().unwrap()))
+        request.header("X-Key").is_some_and(|key| same(key, &self.0.key.lock().unwrap()))
     }
 
     /// The short code typed in: hands out the key.
-    fn pair(&self, request: &mut Request) -> Answer {
-        let mut body = String::new();
-        let _ = request.as_reader().take(1024).read_to_string(&mut body);
-        let given: String = serde_json::from_str::<Value>(&body).ok().and_then(|v| v.get("code")?.as_str().map(|s| s.chars().filter(char::is_ascii_digit).collect())).unwrap_or_default();
-        let mut code = self.code.lock().unwrap();
+    fn pair(&self, request: &Request) -> Answer {
+        let given: String = serde_json::from_slice::<Value>(&request.body).ok().and_then(|v| v.get("code")?.as_str().map(|s| s.chars().filter(char::is_ascii_digit).collect())).unwrap_or_default();
+        let mut code = self.0.code.lock().unwrap();
         if same(&given, &code.0) {
             code.1 = 0;
-            return json_answer(200, &json!({ "key": *self.key.lock().unwrap() }));
+            return json_answer(200, &json!({ "key": *self.0.key.lock().unwrap() }));
         }
         code.1 += 1;
         if code.1 >= WRONG_CODES {
@@ -519,9 +569,9 @@ impl Shared {
         json_answer(401, &json!({"error": "That is not the code shown in the app"}))
     }
 
-    fn note_device(&self, ip: IpAddr, request: &Request, url: &str) {
-        let name = device_name(header(request, "User-Agent").unwrap_or(""), query(url, "as"));
-        let mut devices = self.devices.lock().unwrap();
+    fn note_device(&self, ip: IpAddr, request: &Request) {
+        let name = device_name(request.header("User-Agent").unwrap_or(""), request.query("as"));
+        let mut devices = self.0.devices.lock().unwrap();
         match devices.iter_mut().find(|d| d.ip == ip && d.name == name) {
             Some(known) => known.at = Instant::now(),
             None => {
@@ -535,8 +585,8 @@ impl Shared {
     fn wait(&self, since: u64) -> u64 {
         let until = Instant::now() + PATIENCE;
         loop {
-            let version = self.host.wait(since, Duration::from_secs(1));
-            if version > since || Instant::now() >= until || self.stopping.load(Relaxed) {
+            let version = self.0.host.wait(since, Duration::from_secs(1));
+            if version > since || Instant::now() >= until || self.0.stopping.load(Relaxed) {
                 return version;
             }
         }
@@ -544,8 +594,8 @@ impl Shared {
 
     /// The sections that changed after picture number `since`.
     fn changes(&self, since: u64) -> String {
-        let mut board = self.board.lock().unwrap();
-        let picture = self.host.picture();
+        let mut board = self.0.board.lock().unwrap();
+        let picture = self.0.host.picture();
         if picture.version > board.version {
             let fresh = lite::sections(&picture.snapshot, picture.demo.clone());
             for (name, text) in fresh {
@@ -559,7 +609,7 @@ impl Shared {
         }
         let since = if since > board.version { 0 } else { since };
         let parts: Vec<String> = board.sections.iter().filter(|s| s.1 > since).map(|(name, _, text)| format!("\"{name}\":{text}")).collect();
-        format!("{{\"run\":\"{}\",\"version\":{},\"set\":{{{}}}}}", self.run, board.version, parts.join(","))
+        format!("{{\"run\":\"{}\",\"version\":{},\"set\":{{{}}}}}", self.0.run, board.version, parts.join(","))
     }
 }
 
@@ -592,6 +642,12 @@ mod tests {
         assert_eq!(device_name("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", Some("ipad")), "iPad");
         assert_eq!(device_name("Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile", None), "Android phone");
         assert_eq!(device_name("Mozilla/5.0 (Linux; Android 15; SM-X710)", Some("<script>")), "Android tablet");
+    }
+
+    #[test]
+    fn a_qr_code_is_a_square_of_squares() {
+        let (size, path) = qr("http://192.168.1.20:8112/#k=abcdefghijkmnpqrstuvwxyz");
+        assert!((21..60).contains(&size) && path.starts_with("M0 0h7v1h-7z"), "{size} {path}");
     }
 
     #[test]

@@ -12,13 +12,14 @@
 //! started with `--game http://127.0.0.1:8778` exercises the real HTTP path.
 
 use ntl_engine::host::Host;
-use ntl_engine::serve::{inside, mime, Doors};
+use ntl_engine::http::{Answer, Request, Server};
+use ntl_engine::serve::{inside, mime, Around, Doors};
 use ntl_engine::sim::Sim;
 use ntl_engine::Pack;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tiny_http::{Header, Response, Server};
 
 fn given(name: &str) -> bool {
     std::env::args().any(|a| a == name)
@@ -43,25 +44,21 @@ fn play_the_game(pack: &Arc<Pack>, data: PathBuf, port: u16) {
             left -= 0.4;
         }
     });
-    let server = Server::http(("127.0.0.1", port)).expect("the port for the game is free");
-    println!("A simulated game answers at http://127.0.0.1:{port}");
     let picture = data.join("levels").join(format!("{}.webp", pack.levels[level].id));
-    std::thread::spawn(move || {
-        let json = Header::from_bytes("Content-Type", "application/json").unwrap();
-        // the real one lets any page read it
-        let anyone = Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap();
-        for request in server.incoming_requests() {
-            let answer = if request.url().starts_with("/map.img") {
-                Response::from_data(std::fs::read(&picture).unwrap_or_default())
-            } else {
-                match sim.lock().unwrap().page(request.url()) {
-                    Some(text) => Response::from_data(text).with_header(json.clone()),
-                    None => Response::from_data("{}").with_status_code(404),
-                }
-            };
-            let _ = request.respond(answer.with_header(anyone.clone()));
-        }
-    });
+    let answer = move |request: &Request| {
+        let answer = if request.path() == "/map.img" {
+            Answer::new(200, std::fs::read(&picture).unwrap_or_default())
+        } else {
+            match sim.lock().unwrap().page(&request.url) {
+                Some(text) => Answer::new(200, text).with("Content-Type", "application/json"),
+                None => Answer::new(404, "{}"),
+            }
+        };
+        answer.with("Access-Control-Allow-Origin", "*") // the real one lets any page read it
+    };
+    let server = Server::start(Ipv4Addr::LOCALHOST, port, Arc::new(answer)).expect("the port for the game is free");
+    println!("A simulated game answers at http://127.0.0.1:{}", server.port());
+    std::mem::forget(server); // it answers until the program ends
 }
 
 fn main() {
@@ -83,13 +80,13 @@ fn main() {
         |_| {},
     );
     let files = Box::new(move |name: &str| Some((std::fs::read(inside(&ui, name)?).ok()?, mime(name).to_string())));
-    let doors = Doors::new(host, files, data, "development", given("--key").then(|| arg("--key", "")));
+    let doors = Doors::new(host, files, data, "development", given("--key").then(|| arg("--key", "")), Around::default());
     let port = doors.open(given("--phone"), Some(port)).expect("a free port");
     println!("Nuclear Thunder Live development server: http://127.0.0.1:{port}");
     if given("--phone") {
         let status = doors.status();
         for address in &status.addresses {
-            println!("On a phone: http://{}:{port}/#k={}  ({}), or type in the code {}", address.ip, status.key, address.name, status.code);
+            println!("On a phone: {}  ({}), or type in the code {}", address.url, address.name, status.code);
         }
     }
     loop {

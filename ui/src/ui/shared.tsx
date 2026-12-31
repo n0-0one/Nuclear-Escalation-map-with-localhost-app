@@ -184,6 +184,12 @@ export const Icon = {
       <path d="M12.5 4v12" />
     </svg>
   ),
+  phone: (
+    <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="5.5" y="2" width="9" height="16" rx="2.2" />
+      <path d="M9 15.4h2" />
+    </svg>
+  ),
   close: (
     <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
       <path d="m5 5 10 10M15 5 5 15" />

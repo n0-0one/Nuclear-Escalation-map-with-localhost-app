@@ -7,11 +7,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appupdate;
+mod firewall;
+mod share;
 mod uninstall;
 mod update;
 mod window;
 
 use ntl_engine::host::Host;
+use ntl_engine::serve::Doors;
 use ntl_engine::Pack;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
@@ -23,6 +26,8 @@ use window::Windows;
 
 struct App {
     host: Host,
+    /// The page for browser tabs and phones.
+    doors: Doors,
     windows: Windows,
     portable: bool,
     pack_dir: PathBuf,
@@ -75,7 +80,18 @@ fn serve_pack(pack_dir: &Path, uri_path: &str) -> Response<Vec<u8>> {
 /// Everything the interface asks of the engine goes through here.
 #[tauri::command(async)]
 fn engine(state: tauri::State<'_, App>, cmd: String, args: Value) -> Result<Value, String> {
-    state.host.command(&cmd, args)
+    state.doors.command(&cmd).unwrap_or_else(|| state.host.command(&cmd, args))
+}
+
+/// Shows the app in a tab of the user's own browser.
+#[tauri::command(async)]
+fn open_in_browser(window: tauri::WebviewWindow, state: tauri::State<'_, App>) -> Result<String, String> {
+    if !state.windows.is_main(window.label()) {
+        return Err("Only the main window opens pages.".into());
+    }
+    let address = format!("http://localhost:{}/", state.doors.open(false, None)?);
+    appupdate::open_path(&address)?;
+    Ok(address)
 }
 
 #[tauri::command(async)]
@@ -409,8 +425,10 @@ fn main() {
             if let Ok(level) = std::env::var("NTL_DEMO") {
                 let _ = host.command("demo_start", json!({ "level": level, "speed": 10.0 }));
             }
+            let doors = share::start(&handle, host.clone(), &pack_dir, &data_root);
             app.manage(App {
                 host,
+                doors,
                 windows: Windows::new(webview_dir, &data_root),
                 portable: portable.is_some(),
                 pack_dir: pack_dir.clone(),
@@ -431,6 +449,7 @@ fn main() {
             let Some(state) = window.app_handle().try_state::<App>() else { return };
             match event {
                 tauri::WindowEvent::Destroyed if state.windows.is_main(window.label()) => {
+                    state.doors.stop();
                     state.host.stop();
                     window.app_handle().exit(0);
                 }
@@ -440,6 +459,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             engine,
+            open_in_browser,
             app_info,
             update_data,
             overlay,

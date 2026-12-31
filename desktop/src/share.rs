@@ -1,0 +1,30 @@
+//! The app outside its own window: in a browser tab on this computer, and on
+//! phones and tablets in the same Wi-Fi (see the engine's `serve.rs`).
+
+use crate::firewall;
+use ntl_engine::host::Host;
+use ntl_engine::serve::{Around, Doors, Memory};
+use std::path::Path;
+use tauri::{AppHandle, Runtime};
+
+const FILE: &str = "share.json";
+
+pub fn start<R: Runtime>(app: &AppHandle<R>, host: Host, pack_dir: &Path, data_root: &Path) -> Doors {
+    let file = data_root.join(FILE);
+    let memory: Memory = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    let app = app.clone();
+    let files = Box::new(move |name: &str| app.asset_resolver().get(name.to_string()).map(|asset| (asset.bytes, asset.mime_type)));
+    let around = Around {
+        prepare: Box::new(firewall::prepare),
+        remember: Box::new(move |memory| {
+            let _ = std::fs::write(&file, serde_json::to_vec_pretty(memory).unwrap_or_default());
+        }),
+    };
+    let doors = Doors::new(host, files, pack_dir.to_path_buf(), env!("CARGO_PKG_VERSION"), Some(memory.key), around);
+    if memory.open {
+        // The phone of the last time finds the app where it was.
+        let doors = doors.clone();
+        std::thread::spawn(move || doors.open(true, (memory.port > 0).then_some(memory.port)));
+    }
+    doors
+}
