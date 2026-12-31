@@ -45,7 +45,7 @@ check "the report knows this system" 'python3 -c "import zipfile,json,sys; r=jso
 mkdir -p "$HERE/bin"; printf '#!/bin/sh\necho "$1" > "%s"\n' "$HERE/opened" > "$HERE/bin/xdg-open"; chmod +x "$HERE/bin/xdg-open"
 PATH=$HERE/bin:$PATH "$APP" >"$HERE/tab.txt" 2>&1 & TAB=$!
 for _ in $(seq 40); do sleep 0.5; [ -s "$HERE/opened" ] && break; done
-URL=$(cat "$HERE/opened" 2>/dev/null); check "opens itself in the browser ($URL)" '[[ $URL == http://localhost:* ]]'
+URL=$(cat "$HERE/opened" 2>/dev/null); check "opens itself in the browser ($URL)" '[[ $URL == http://127.0.0.1:* ]]'
 check "the page is there" 'curl -sf "$URL" | grep -q "Nuclear Thunder Live"'
 check "the phone page is there" 'curl -sf "${URL}phone" | grep -q "apple-mobile-web-app"'
 STATUS=$(curl -sf -X POST -d '{"cmd":"share_open"}' "${URL}api/cmd" || (sleep 1; curl -sf -X POST -d '{"cmd":"share_status"}' "${URL}api/cmd"))

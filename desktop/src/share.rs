@@ -9,6 +9,12 @@ use std::path::Path;
 
 const FILE: &str = "share.json";
 
+/// The page on this computer. Not "localhost": browsers first look for that in the
+/// newer kind of network, where nobody answers, and on Windows that takes a while.
+pub fn address(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/")
+}
+
 /// `files` hands out the interface that is built into the program.
 pub fn start(files: Files, host: Host, pack_dir: &Path, data_root: &Path, reporter: Reporter) -> Doors {
     let file = data_root.join(FILE);

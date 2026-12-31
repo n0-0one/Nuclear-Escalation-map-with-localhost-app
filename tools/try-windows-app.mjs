@@ -173,7 +173,7 @@ async function phone(main) {
   const battle = await (await fetch(`http://${address}/api/lite`, { headers: { "X-Key": key } })).json();
   check(battle.set.now.link === "battle" && battle.set.convoys, "with the code the battle is there");
   check((await fetch(`http://${address}/api/cmd`, { method: "POST", headers: { "X-Key": key }, body: JSON.stringify({ cmd: "reset_battle" }) })).status === 403, "a phone cannot change the app");
-  const local = await fetch(`http://localhost:${address.split(":")[1]}/`);
+  const local = await fetch(`http://127.0.0.1:${address.split(":")[1]}/`);
   check(local.ok && (await local.text()).includes("Nuclear Thunder Live"), "the browser tab on this computer works too");
   const entry = powershell("(Get-NetFirewallRule -DisplayName 'Nuclear Thunder Live (phones in the home network)' | Get-NetFirewallAddressFilter).RemoteAddress");
   check(/LocalSubnet/i.test(entry), `Windows' firewall lets in the local network and nobody else (${entry})`);

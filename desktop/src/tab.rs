@@ -12,7 +12,7 @@ const LATER: Duration = Duration::from_secs(10 * 60);
 fn already_there() -> Option<String> {
     let ask = |port: u16| {
         std::thread::spawn(move || {
-            let address = format!("http://localhost:{port}/");
+            let address = share::address(port);
             let hello = ureq::AgentBuilder::new().timeout(Duration::from_millis(700)).build().get(&format!("{address}api/hello")).call().ok()?.into_string().ok()?;
             (hello.contains("\"version\"") && hello.contains("\"guest\":false")).then_some(address)
         })
@@ -39,7 +39,7 @@ pub fn run(program: Program) {
         Ok(port) => port,
         Err(problem) => return crate::complain(&problem),
     };
-    let address = format!("http://localhost:{port}/");
+    let address = share::address(port);
     println!("Nuclear Thunder Live runs in your browser: {address}\nIt ends by itself after the tab is closed. Ctrl+C ends it now.");
     if appupdate::open_path(&address).is_err() {
         crate::complain(&format!("Open this address in your browser: {address}"));

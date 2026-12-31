@@ -93,7 +93,7 @@ fn open_in_browser(window: tauri::WebviewWindow, state: tauri::State<'_, App>) -
     if !state.windows.is_main(window.label()) {
         return Err("Only the main window opens pages.".into());
     }
-    let address = format!("http://localhost:{}/", state.doors.open(false, None)?);
+    let address = share::address(state.doors.open(false, None)?);
     appupdate::open_path(&address)?;
     Ok(address)
 }

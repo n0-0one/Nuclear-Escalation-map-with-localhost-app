@@ -106,12 +106,15 @@ switch ($What) {
     $hello = $null
     foreach ($try in 1..30) {
       Start-Sleep -Seconds 1
-      try { $hello = Invoke-RestMethod "http://localhost:8112/api/hello" -TimeoutSec 2; break } catch { }
+      try { $hello = Invoke-RestMethod "http://127.0.0.1:8112/api/hello" -TimeoutSec 5; break } catch { $trouble = $_ }
     }
     reg.exe delete $policy /f | Out-Null
-    if (-not $hello.version) { throw "Without WebView2 the app did not show itself in the browser." }
+    if (-not $hello.version) {
+      Get-NetTCPConnection -State Listen -OwningProcess $app.Id -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    it listens at $($_.LocalAddress):$($_.LocalPort)" }
+      throw "Without WebView2 the app did not show itself in the browser ($trouble)."
+    }
     if ($app.HasExited) { throw "Without WebView2 the app ended at once." }
-    $page = Invoke-WebRequest "http://localhost:8112/" -TimeoutSec 5
+    $page = Invoke-WebRequest "http://127.0.0.1:8112/" -TimeoutSec 10
     if ($page.Content -notmatch "Nuclear Thunder Live") { throw "The page in the browser is not the app's." }
     Write-Host "ok  without WebView2 the app shows itself in the browser (version $($hello.version))"
     $app | Stop-Process -Force

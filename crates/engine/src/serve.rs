@@ -2,7 +2,7 @@
 //! tablets in the same network.
 //!
 //! What it lets through:
-//! * This computer (`localhost`): the whole interface, like the app's window.
+//! * This computer (`127.0.0.1`): the whole interface, like the app's window.
 //! * Other devices: only while the user has switched that on, only from the
 //!   local network, and only with the key from the QR code (or the short code
 //!   typed in once). They see the battle and may mark targets, nothing else.
