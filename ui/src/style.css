@@ -444,3 +444,27 @@ button.danger, .row-info button.danger, .dialog footer button.danger { backgroun
 .share u { text-decoration: none; color: var(--ink); font-weight: 600; user-select: all; }
 .share .help { margin: 10px 0 0; padding: 0 6px 0 24px; display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
 @media (max-width: 520px) { .connect { grid-template-columns: 1fr; justify-items: center; } }
+
+/* --------------------------------------------------------- report a problem */
+.dialog.report { width: min(560px, 92vw); }
+.report .lead { padding: 4px 6px 10px; color: var(--ink-2); font-size: 15px; }
+.report select, .report .dialog-body textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--fill); color: var(--ink); font: inherit; }
+.report select { margin: 2px 0 8px; }
+.report option { background: #232326; }
+.report textarea { resize: vertical; display: block; }
+.shots { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0 4px; }
+.shots figure { position: relative; margin: 0; width: 110px; height: 72px; border-radius: 9px; overflow: hidden; background: #000; }
+.shots img { width: 100%; height: 100%; object-fit: cover; }
+.shots figure button { position: absolute; right: 4px; top: 4px; width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; background: rgba(0, 0, 0, 0.7); }
+.shots .add { flex: 1; min-width: 220px; min-height: 72px; padding: 9px 13px; border-radius: 9px; border: 1.5px dashed var(--fill-2); display: grid; align-content: center; gap: 2px; }
+.shots .add:hover { background: var(--fill); }
+.report details { padding: 8px 6px 0; font-size: 13px; color: var(--ink-2); }
+.report summary { cursor: pointer; }
+.report details ul { margin: 6px 0 0; padding: 0 0 0 18px; display: grid; gap: 4px; }
+.steps { margin: 0; padding: 0 6px 0 28px; display: grid; gap: 16px; }
+.steps li { padding-left: 4px; }
+.steps button { padding: 7px 14px; border-radius: 9px; background: var(--fill-2); font-weight: 600; }
+.steps button.primary { display: block; margin-top: 8px; background: var(--blue); }
+.steps .file { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; padding: 9px 12px; border-radius: 10px; background: var(--fill); }
+.steps .file small { display: block; }
+.dialog footer button.primary { background: var(--blue); color: #fff; }

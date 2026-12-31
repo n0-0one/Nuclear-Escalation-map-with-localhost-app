@@ -12,6 +12,7 @@ import { announceUpdate, Changelog, changelogOpen } from "./ui/Changelog";
 import { HoverCard, Sidebar } from "./ui/Sidebar";
 import { Safe } from "./ui/Safe";
 import { ShareDialog, shareOpen, watchShare } from "./ui/Share";
+import { ReportDialog, reportOpen } from "./ui/Report";
 import { guest, line } from "./remote";
 import { Pair } from "./Pair";
 import { cancelUninstall, UninstallDialog } from "./ui/Uninstall";
@@ -77,8 +78,8 @@ function useShortcuts() {
         event.preventDefault();
         return;
       }
-      if (event.key === "Escape" && (settingsOpen.value || changelogOpen.value || shareOpen.value || cancelUninstall())) {
-        changelogOpen.value = shareOpen.value = false;
+      if (event.key === "Escape" && (settingsOpen.value || changelogOpen.value || shareOpen.value || reportOpen.value || cancelUninstall())) {
+        changelogOpen.value = shareOpen.value = reportOpen.value = false;
         closeSettings();
         return;
       }
@@ -147,6 +148,7 @@ export function App() {
       <Safe name="Settings"><SettingsDialog /></Safe>
       <Safe name="Changelog"><Changelog /></Safe>
       <Safe name="Phone"><ShareDialog /></Safe>
+      <Safe name="Report"><ReportDialog /></Safe>
       <Safe name="Uninstall"><UninstallDialog /></Safe>
     </div>
   );

@@ -263,6 +263,8 @@ fn main_window(builder: Builder<'_>) -> Builder<'_> {
         .inner_size(1500.0, 920.0)
         .min_inner_size(980.0, 600.0)
         .background_color(BACKGROUND)
+        // pictures dragged into a problem report belong to the page, not to the window
+        .disable_drag_drop_handler()
 }
 
 /// Opens the main window when the app starts.

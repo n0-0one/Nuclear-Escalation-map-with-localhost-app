@@ -1,28 +1,38 @@
-name: Something is wrong
-description: The app shows something wrong, does not connect or does not work as it should.
-labels: [bug]
+name: Something does not work
+description: The app, the phone page or the browser version misbehaves.
+title: "Problem: "
+labels: ["problem"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        The quickest way: in the app open **Settings → Report a problem**. It makes one file with everything that is needed to find the cause. Then drag that file onto the box below.
+
+        If the app does not even open: start it from a terminal with `--report` at the end; it writes the same file and says where it is.
   - type: textarea
     id: what
     attributes:
-      label: What happened, and what did you expect?
-      placeholder: "Example: the app says SAM site 03 is destroyed, but its radar is still on the map."
+      label: What went wrong?
+      description: What did you do, what happened, and what did you expect instead?
     validations:
       required: true
   - type: textarea
-    id: diagnostics
+    id: file
     attributes:
-      label: Diagnostics
-      description: "In the app: Settings → Copy diagnostics, best during the battle. Paste it here."
-      render: json
-  - type: input
-    id: version
+      label: The report file and pictures
+      description: Drag the file "Nuclear-Thunder-Live-report-….zip" and any screenshots into this box and wait until they are uploaded.
+    validations:
+      required: false
+  - type: dropdown
+    id: where
     attributes:
-      label: App version
-      description: "Settings → App. Installed or portable?"
-      placeholder: "3.0.0, installed"
-  - type: textarea
-    id: more
-    attributes:
-      label: Screenshot or recording
-      description: "A screenshot of the app next to the game's map helps most. For a deeper look, record the battle (Settings → Record this battle) and attach the file."
+      label: Where?
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux
+        - iPhone or iPad
+        - Android phone or tablet
+        - Browser version
+    validations:
+      required: false

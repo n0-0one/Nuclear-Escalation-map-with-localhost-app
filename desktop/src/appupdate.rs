@@ -221,6 +221,15 @@ pub fn download_dir() -> PathBuf {
 
 /// Opens a folder or a github.com page with the system's default handler.
 pub fn open_path(target: &str) -> Result<(), String> {
+    // Explorer cuts addresses with a question mark short; the shell itself does not.
+    #[cfg(target_os = "windows")]
+    if target.starts_with("http") {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        // SAFETY: the address lives until the call returns; the result is only a number.
+        let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) };
+        return if result.0 as usize > 32 { Ok(()) } else { Err("The browser could not be opened.".into()) };
+    }
     #[cfg(target_os = "windows")]
     let result = std::process::Command::new("explorer").arg(target).spawn();
     #[cfg(target_os = "macos")]
@@ -235,6 +244,25 @@ pub fn open_path(target: &str) -> Result<(), String> {
 /// The page of the newest version, for when the app cannot install it itself.
 pub fn open_release_page() -> Result<(), String> {
     open_path(&format!("https://github.com/{OWNER}/{REPO}/releases/latest"))
+}
+
+/// The form for problem reports on GitHub, filled in as far as an address can carry it.
+pub fn open_report_form(title: &str, details: &str) -> Result<(), String> {
+    let escape = |text: &str, most: usize| -> String {
+        text.chars().take(most).collect::<String>().bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+    };
+    open_path(&format!("https://github.com/{OWNER}/{REPO}/issues/new?template=problem.yml&title={}&what={}", escape(title, 120), escape(details, 1200)))
+}
+
+/// Opens the folder of a file with the file selected, where the system can do that.
+pub fn show_file(file: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        return std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", file.display())).spawn().map(|_| ()).map_err(|e| format!("Could not open the folder ({e})."));
+    }
+    #[cfg(not(target_os = "windows"))]
+    open_path(&file.parent().unwrap_or(file).display().to_string())
 }
 
 /// Downloads one release file and checks it against SHA256SUMS.txt.

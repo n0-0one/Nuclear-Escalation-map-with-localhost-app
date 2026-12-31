@@ -5,6 +5,7 @@ import { command, isDesktop, shell } from "../transport";
 import { applySettings, core, manifest, prefs, setPref, settings, snapshot, view } from "../store";
 import { settingsOpen } from "./Bar";
 import { Icon, Slider, Stepper } from "./shared";
+import { openReport } from "./Report";
 import { askUninstall } from "./Uninstall";
 import { appUpdate, checkForUpdate, installUpdate, updateMessage, updating } from "./updates";
 
@@ -162,11 +163,28 @@ export function SettingsDialog() {
               <button onClick={() => command("record", { on: true }).catch((e) => (message.value = String(e.message)))} disabled={!!s.demo}>Record this battle</button>
             )}
             <button onClick={() => command("reset_battle")}>Start over on this battle</button>
-            <button onClick={copyDiagnostics}>Copy diagnostics</button>
           </div>
           {s.recording && <p class="hint path">{s.recording}</p>}
-          {diagText.value && <textarea class="diag" readOnly value={diagText.value} onFocus={(e) => (e.target as HTMLTextAreaElement).select()} />}
           <p class="hint">The app only reads the page War Thunder itself serves on this computer (127.0.0.1:8111). It never touches the game's memory or files and sends nothing about you to the internet.</p>
+
+          <h3>Something wrong?</h3>
+          <div class="group">
+            <div class="row-info">
+              <span>
+                <b>Report a problem</b>
+                <small>Makes one file with everything needed to find the cause. You can add screenshots.</small>
+              </span>
+              <button onClick={() => (close(), openReport())}>Report…</button>
+            </div>
+            <div class="row-info">
+              <span>
+                <b>Diagnostics as text</b>
+                <small>What the game reported and what the app made of it</small>
+              </span>
+              <button onClick={copyDiagnostics}>Copy</button>
+            </div>
+          </div>
+          {diagText.value && <textarea class="diag" readOnly value={diagText.value} onFocus={(e) => (e.target as HTMLTextAreaElement).select()} />}
 
           <h3>Demo battle</h3>
           <div class="buttons">

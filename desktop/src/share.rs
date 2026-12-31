@@ -3,13 +3,14 @@
 
 use crate::firewall;
 use ntl_engine::host::Host;
+use ntl_engine::report::Reporter;
 use ntl_engine::serve::{Around, Doors, Memory};
 use std::path::Path;
 use tauri::{AppHandle, Runtime};
 
 const FILE: &str = "share.json";
 
-pub fn start<R: Runtime>(app: &AppHandle<R>, host: Host, pack_dir: &Path, data_root: &Path) -> Doors {
+pub fn start<R: Runtime>(app: &AppHandle<R>, host: Host, pack_dir: &Path, data_root: &Path, reporter: Reporter) -> Doors {
     let file = data_root.join(FILE);
     let memory: Memory = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     let app = app.clone();
@@ -19,6 +20,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, host: Host, pack_dir: &Path, data_r
         remember: Box::new(move |memory| {
             let _ = std::fs::write(&file, serde_json::to_vec_pretty(memory).unwrap_or_default());
         }),
+        more: Box::new(move |name, args| reporter.command(name, args)),
     };
     let doors = Doors::new(host, files, pack_dir.to_path_buf(), env!("CARGO_PKG_VERSION"), Some(memory.key), around);
     if memory.open {

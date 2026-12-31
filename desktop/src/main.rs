@@ -9,11 +9,13 @@
 mod appupdate;
 mod firewall;
 mod share;
+mod system;
 mod uninstall;
 mod update;
 mod window;
 
 use ntl_engine::host::Host;
+use ntl_engine::report::Reporter;
 use ntl_engine::serve::Doors;
 use ntl_engine::Pack;
 use serde_json::{json, Value};
@@ -80,7 +82,7 @@ fn serve_pack(pack_dir: &Path, uri_path: &str) -> Response<Vec<u8>> {
 /// Everything the interface asks of the engine goes through here.
 #[tauri::command(async)]
 fn engine(state: tauri::State<'_, App>, cmd: String, args: Value) -> Result<Value, String> {
-    state.doors.command(&cmd).unwrap_or_else(|| state.host.command(&cmd, args))
+    state.doors.command(&cmd, args)
 }
 
 /// Shows the app in a tab of the user's own browser.
@@ -272,6 +274,26 @@ async fn app_update_install(
     message
 }
 
+/// Opens the form for problem reports, with what the user has written already in it.
+#[tauri::command(async)]
+fn open_report_form(window: tauri::WebviewWindow, state: tauri::State<'_, App>, title: String, details: String) -> Result<(), String> {
+    if !state.windows.is_main(window.label()) {
+        return Err("Only the main window opens pages.".into());
+    }
+    appupdate::open_report_form(&title, &details)
+}
+
+/// Shows a finished report in its folder.
+#[tauri::command(async)]
+fn show_report(window: tauri::WebviewWindow, state: tauri::State<'_, App>, path: String) -> Result<(), String> {
+    let file = Path::new(&path);
+    let ours = file.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("Nuclear-Thunder-Live-report-") && n.ends_with(".zip"));
+    if !state.windows.is_main(window.label()) || !ours || !file.is_file() {
+        return Err("There is no such report.".into());
+    }
+    appupdate::show_file(file)
+}
+
 /// Opens the page of the newest version, for when the app cannot install it itself.
 #[tauri::command(async)]
 fn open_release_page(window: tauri::WebviewWindow, state: tauri::State<'_, App>) -> Result<(), String> {
@@ -425,7 +447,15 @@ fn main() {
             if let Ok(level) = std::env::var("NTL_DEMO") {
                 let _ = host.command("demo_start", json!({ "level": level, "speed": 10.0 }));
             }
-            let doors = share::start(&handle, host.clone(), &pack_dir, &data_root);
+            let (paths, root) = (app.path(), data_root.clone());
+            let is_portable = portable.is_some();
+            let reporter = Reporter {
+                host: host.clone(),
+                folders: [paths.download_dir().ok(), paths.desktop_dir().ok(), Some(data_root.join("reports"))].into_iter().flatten().collect(),
+                about: Box::new(move || system::about(is_portable, &root, pack_source)),
+                files: vec![data_root.join("problems.log"), data_root.join("app.log")],
+            };
+            let doors = share::start(&handle, host.clone(), &pack_dir, &data_root, reporter);
             app.manage(App {
                 host,
                 doors,
@@ -470,6 +500,8 @@ fn main() {
             app_update_check,
             app_update_install,
             open_release_page,
+            open_report_form,
+            show_report,
             alive,
             report_problem,
             recent_problems,

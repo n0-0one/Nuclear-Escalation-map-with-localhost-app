@@ -216,7 +216,8 @@ impl Host {
                 let mut moment = now;
                 let frame = match &mut inner.demo {
                     Some(Demo { stage: Stage::Tape(tape, t), speed, .. }) => {
-                        *t += dt * *speed;
+                        // at its end it stands still
+                        *t = (*t + dt * *speed).min(tape.span().1);
                         moment = *t;
                         let mut last = None;
                         while let Some((at, frame)) = tape.next(*t) {
@@ -224,13 +225,10 @@ impl Host {
                                 inner.engine.ingest(&frame, at);
                             }
                         }
-                        match last {
-                            Some((at, frame)) => {
-                                moment = at;
-                                frame
-                            }
-                            None => crate::telemetry::Frame { reachable: true, ..Default::default() },
-                        }
+                        last.map(|(at, frame)| {
+                            moment = at;
+                            frame
+                        })
                     }
                     Some(Demo { stage: Stage::Sim(sim), speed, last_hud }) => {
                         // Advance in small steps so fast-forward stays stable.
@@ -242,7 +240,7 @@ impl Host {
                         }
                         let frame = sim.frame(*last_hud);
                         *last_hud = sim.last_hud_id();
-                        frame
+                        Some(frame)
                     }
                     // The demo was stopped a moment ago: ask the game on the next round.
                     None => match polled {
@@ -255,12 +253,14 @@ impl Host {
                                     inner.recorder = None;
                                 }
                             }
-                            frame
+                            Some(frame)
                         }
                     },
                 };
                 let colours = inner.engine.settings().learned_colours;
-                inner.engine.ingest(&frame, moment);
+                if let Some(frame) = &frame {
+                    inner.engine.ingest(frame, moment);
+                }
                 if inner.demo.is_none() {
                     if inner.engine.settings().learned_colours != colours {
                         inner.save_settings();
