@@ -81,7 +81,7 @@ fn measure(path: &Path) -> (u64, u64) {
 }
 
 fn mentions_the_app(path: &Path) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|text| text.contains(PRODUCT))
+    std::fs::read_to_string(path).is_ok_and(|text| text.contains(PRODUCT) || text.contains("n0-0one"))
 }
 
 impl Places {
@@ -99,7 +99,7 @@ impl Places {
                 found.push(folder);
             }
         }
-        for name in ["README.md", "NOTICE.md"] {
+        for name in ["README.md", "NOTICE.md", "LICENSE"] {
             if mentions_the_app(&dir.join(name)) {
                 found.push(dir.join(name));
             }

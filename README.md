@@ -78,4 +78,8 @@ Unit positions, names and battle ratings come from the public [War Thunder Datam
 
 This is a fan project. It is not affiliated with or endorsed by Gaijin Entertainment.
 
+## Licence
+
+The code is free under the [MIT licence](LICENSE). The game's maps, names and pictures in `data/` belong to Gaijin Entertainment and are not covered by it; see [NOTICE.md](NOTICE.md).
+
 **For developers:** [how it works](docs/how-it-works.md) · [map data and updates](docs/data-updates.md) · [building from source](docs/development.md)

@@ -3,6 +3,7 @@ name = "ntl-desktop"
 description = "Nuclear Thunder Live - live companion map for War Thunder's Nuclear Escalation"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "nuclear-thunder-live"

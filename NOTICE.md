@@ -1,5 +1,7 @@
 # Credits and notices
 
+The code of this project is under the [MIT licence](LICENSE): use it, change it and share it, as long as the licence text stays with it. That does not cover what the game's makers and other people own and what is only used here with credit: everything in `data/` (positions, names, maps, terrain, vehicle artwork) and the pictures in `pipeline/photos/`. Their owners are named below.
+
 **Nuclear Thunder Live** continues two earlier projects:
 
 - [Nuclear Thunder Interactive Map](https://github.com/majorlier/nuclear-thunder-interactive-map) by **majorlier** - the original interactive map. This app uses data that project produces: unit placements, mission rules and unit ranges extracted from the datamine, plus terrain heights, road networks, navigation meshes and tactical map pictures extracted from the game client. Only data is used; the map interface here is new.
