@@ -45,4 +45,4 @@ cd ui && npm ci && npm run build && cd ../desktop
 npx @tauri-apps/cli@2 build
 ```
 
-The installer is written to `target/release/bundle/nsis/`. To publish a release, run the **Build and test** workflow from the Actions tab and type the version tag (for example `v2.0.1`) into the *release* box, or push a tag that starts with `v`. The release gets the installer, a portable ZIP, checksums and a signed statement about how they were built.
+The installer is written to `target/release/bundle/nsis/`. To publish a release, run the **Build and test** workflow from the Actions tab and type the version tag (for example `v2.0.1`) into the *release* box, or push a tag that starts with `v`. The release gets the installer, a portable ZIP, checksums and a signed statement about how they were built. Right after that, the build installs the version before on a clean Windows, presses *Update* in it and checks that the new one comes up, because that is how everybody else gets it.
