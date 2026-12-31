@@ -108,6 +108,7 @@ impl Answer {
             403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
+            429 => "Too Many Requests",
             _ => "Error",
         };
         let mut out = format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nConnection: {}\r\n", self.status, self.body.len(), if keep { "keep-alive" } else { "close" });

@@ -106,6 +106,11 @@ export function follow(what: "live" | "lite", onNews: (body: any) => void): () =
         }
         if (!response.ok) throw new Error(String(response.status));
         const body = await response.json();
+        if (run && body.run !== run) {
+          // the app was started again, perhaps as a newer version that comes with a newer page
+          const { version: now } = await (await ask("/api/hello")).json();
+          if (now !== appVersion.peek()) return location.reload();
+        }
         ({ run, version } = body);
         failures = 0;
         line.value = "on";

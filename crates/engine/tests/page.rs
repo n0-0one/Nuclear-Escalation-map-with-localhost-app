@@ -148,6 +148,8 @@ fn a_phone_needs_the_key_and_gets_only_what_changed() {
         Browser::new(&address.ip, port).ask("POST", "/api/pair", Some(json!({ "code": "000000" })));
     }
     assert_ne!(doors.status().code, status.code);
+    let new_code = Some(json!({ "code": doors.status().code }));
+    assert_eq!(Browser::new(&address.ip, port).ask("POST", "/api/pair", new_code).0, 429, "and nobody gets in for a while");
     // forgotten devices have to connect again
     assert_ne!(doors.forget_devices(), key);
     assert_eq!(phone.get("/api/lite").0, 401);

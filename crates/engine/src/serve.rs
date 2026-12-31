@@ -30,8 +30,9 @@ pub const PORTS: u16 = 8;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Still there if it asked within this time.
 const PRESENT: Duration = Duration::from_secs(28);
-/// Wrong codes before the code is changed.
+/// Wrong codes before the code is changed and nobody may try for a minute.
 const WRONG_CODES: u32 = 8;
+const BREAK: Duration = Duration::from_secs(60);
 /// What another device may ask the engine to do.
 const GUEST_COMMANDS: [&str; 2] = ["mark", "capture"];
 
@@ -122,6 +123,8 @@ struct Shared {
     stopping: AtomicBool,
     key: Mutex<String>,
     code: Mutex<(String, u32)>,
+    /// Somebody was guessing codes: no more of that until then.
+    break_until: Mutex<Option<Instant>>,
     devices: Mutex<Vec<Seen>>,
     board: Mutex<Board>,
     /// When a page last asked for something.
@@ -163,6 +166,7 @@ impl Doors {
             stopping: AtomicBool::new(false),
             key: Mutex::new(key),
             code: Mutex::new((random(6, true), 0)),
+            break_until: Mutex::new(None),
             devices: Mutex::new(Vec::new()),
             board: Mutex::new(Board::default()),
             asked: Mutex::new(Instant::now()),
@@ -571,6 +575,9 @@ impl Doors {
     /// The short code typed in: hands out the key.
     fn pair(&self, request: &Request) -> Answer {
         let given: String = serde_json::from_slice::<Value>(&request.body).ok().and_then(|v| v.get("code")?.as_str().map(|s| s.chars().filter(char::is_ascii_digit).collect())).unwrap_or_default();
+        if self.0.break_until.lock().unwrap().is_some_and(|until| Instant::now() < until) {
+            return json_answer(429, &json!({"error": "Too many wrong codes. Wait a minute, then type in the new code from the app."}));
+        }
         let mut code = self.0.code.lock().unwrap();
         if same(&given, &code.0) {
             code.1 = 0;
@@ -580,6 +587,7 @@ impl Doors {
         if code.1 >= WRONG_CODES {
             // somebody is guessing: a new code, shown in the app
             *code = (random(6, true), 0);
+            *self.0.break_until.lock().unwrap() = Some(Instant::now() + BREAK);
         }
         drop(code);
         std::thread::sleep(Duration::from_millis(600));
