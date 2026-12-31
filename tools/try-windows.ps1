@@ -14,6 +14,10 @@ if ($What -eq "released") {
     Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$before/$file" -OutFile "out/$file"
   }
 }
+# The build machine's own console would cover the app's window, which does not push
+# itself to the front when it comes back after a crash.
+(New-Object -ComObject Shell.Application).MinimizeAll()
+Start-Sleep -Seconds 1
 $setup = (Resolve-Path out/Nuclear-Thunder-Live-Setup.exe).Path
 $zip = (Resolve-Path out/Nuclear-Thunder-Live-Portable.zip).Path
 $installed = Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live"
