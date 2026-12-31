@@ -560,6 +560,16 @@ impl Engine {
         self.start_afresh();
     }
 
+    /// Forgets the game too: a demo has ended, and nothing of it says anything about
+    /// what comes next. Without this the last battle would seem to go on for seconds.
+    pub fn leave_game(&mut self) {
+        self.reset_battle();
+        self.map_info = None;
+        self.reachable = false;
+        self.answered_at = f64::NEG_INFINITY;
+        self.battle_seen_at = f64::NEG_INFINITY;
+    }
+
     /// Begins a new battle, but remembers the last one in case it is the same.
     fn put_aside(&mut self) {
         let (last_line, known) = (self.last_hud_time, self.world.is_some());

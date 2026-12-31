@@ -5,8 +5,8 @@
 import { computed, signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { core, crowds, enemyTeam, eraIndex, FILTERS, focusOn, guide, isLive, loadError, pickFilter, prefs, selected, setPref, samBoard, siteName, siteStates, snapshot, steps, variant, BUILDING_SLOT, type SamRow, type SiteState } from "../store";
-import { command } from "../transport";
+import { core, crowds, enemyTeam, eraIndex, FILTERS, focusOn, guide, isLive, loadError, pickFilter, prefs, selected, setPref, samBoard, siteName, siteStates, snapshot, steps, variant, view, BUILDING_SLOT, type SamRow, type SiteState } from "../store";
+import { command, isWeb } from "../transport";
 import { line } from "../remote";
 import { Pair } from "../Pair";
 import { bearing, br, clock, km } from "../ui/format";
@@ -46,17 +46,26 @@ const score = computed(() => {
   return count;
 });
 
+/** A simulated battle on the map that is shown (only where no app is behind the page). */
+export const startDemo = () => {
+  const { level, variant, era, team } = view.peek();
+  open.value = false;
+  following.value = true;
+  command("demo_start", { level, variant, era, team, speed: 1 }).catch(() => {});
+};
+
 function Top() {
-  const s = snapshot.value, c = core.value, g = guide.value;
-  const map = c?.levels.find((l) => l.id === s?.battle.level)?.name;
-  const era = c?.eras.find((e) => e.id === s?.battle.era);
-  const state = line.value === "lost" ? "The app on your PC does not answer" : line.value === "connecting" || !s ? "Connecting…" : s.link === "offline" ? "War Thunder is not running" : !isLive.value ? "Waiting for a battle" : null;
+  const s = snapshot.value, c = core.value, g = guide.value, shown = view.value;
+  const map = c?.levels.find((l) => l.id === shown.level)?.name;
+  const era = c?.eras.find((e) => e.id === shown.era);
+  // without an app behind it there is nothing to wait for: it is a map to look at
+  const state = line.value === "lost" ? "The app on your PC does not answer" : isWeb ? null : line.value === "connecting" || !s ? "Connecting…" : s.link === "offline" ? "War Thunder is not running" : !isLive.value ? "Waiting for a battle" : null;
   const crowd = crowds.value[0], v = variant.value;
   return (
     <header>
       <div class="pill">
-        <i class={line.value === "lost" ? "off" : isLive.value ? "on" : "idle"} />
-        {state ?? <><b>{map ?? "Unknown map"}</b>{era && <span>{br(era.br)}</span>}{now() !== null && <span class="num">{clock(now()!)}</span>}</>}
+        {(!isWeb || isLive.value) && <i class={line.value === "lost" ? "off" : isLive.value ? "on" : "idle"} />}
+        {state ?? <>{s?.demo && <em>Demo</em>}<b>{map ?? "Unknown map"}</b>{era && !s?.demo && <span>{br(era.br)}</span>}{isLive.value && now() !== null && <span class="num">{clock(now()!)}</span>}</>}
       </div>
       {line.value === "lost" && <p class="note">Is the app still open there, and is this device in the same Wi-Fi? Then it connects again by itself. If not, scan the code in the app once more: the PC may have a new address.</p>}
       {g && (
@@ -87,7 +96,8 @@ function Buttons() {
           {FILTERS.map((f) => <button key={f.id} class={p.show.includes(f.id) ? "on" : ""} onClick={() => pickFilter(f.id, true)}>{f.label}</button>)}
           <button class={p.enemyOnly ? "on" : ""} onClick={() => setPref({ enemyOnly: !p.enemyOnly })}>Enemy only</button>
           <button class={awake.value ? "on" : ""} onClick={() => setAwake(!awake.value)}>Keep the screen on</button>
-          <a href="./full">Open the full version</a>
+          {isWeb && snapshot.value?.demo && <button onClick={() => (command("demo_stop", {}).catch(() => {}), (layersOpen.value = false))}>End the demo battle</button>}
+          {matchMedia("(min-width: 900px)").matches && <a href={isWeb ? "./?full" : "./full"}>Open the full version</a>}
         </div>
       )}
     </div>
@@ -237,6 +247,24 @@ function Site({ si, v }: { si: number; v: Variant }) {
   );
 }
 
+const SIDE: Record<number, string> = { 1: "USSR & China", 2: "NATO & allies" };
+/** Nothing is going on: choose what to look at. */
+function Study() {
+  const v = view.value, c = core.value!;
+  const choose = (set: (value: string) => void) => (e: Event) => set((e.target as HTMLSelectElement).value);
+  return (
+    <>
+      <div class="study">
+        <label>Map<select value={v.level} onChange={choose((level) => setPref({ level }))}>{c.levels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+        <label>Your side<select value={v.team} onChange={choose((team) => setPref({ team: Number(team) }))}>{[1, 2].map((team) => <option key={team} value={team}>{SIDE[team]}</option>)}</select></label>
+        <label>Battle rating<select value={v.era} onChange={choose((era) => setPref({ era }))}>{c.eras.map((e) => <option key={e.id} value={e.id}>{br(e.br)}</option>)}</select></label>
+      </div>
+      <Nothing>Tap a site on the map to see what stands there.{!isWeb && " When a battle starts, everything here comes alive."}</Nothing>
+      {isWeb && <button class="wide" onClick={startDemo}>Watch a demo battle</button>}
+    </>
+  );
+}
+
 function Panel() {
   const ref = useRef<HTMLElement>(null);
   const v = variant.value, si = selected.value, s = snapshot.value;
@@ -286,7 +314,7 @@ function Panel() {
         </nav>
       )}
       <div class="body">
-        {!v || !s ? null : site ? <Site si={si!} v={v} /> : !isLive.value ? <Nothing>Tap a site on the map to see what stands there. When a battle starts, everything here comes alive.</Nothing>
+        {!v || (!s && !isWeb) ? null : site ? <Site si={si!} v={v} /> : !isLive.value ? <Study />
           : tab.value === "targets" ? <Targets v={v} /> : tab.value === "defence" ? <Defence v={v} /> : tab.value === "convoys" ? <Convoys v={v} /> : <Log v={v} />}
       </div>
     </section>
@@ -299,7 +327,7 @@ function Ground() {
   return <div class="map" ref={host} />;
 }
 
-export function PhoneApp() {
+export function PhoneApp({ children }: { children?: ComponentChildren }) {
   if (line.value === "key") return <Pair />;
   return (
     <main onPointerDownCapture={(e) => layersOpen.value && !(e.target as HTMLElement).closest(".buttons") && (layersOpen.value = false)}>
@@ -307,6 +335,7 @@ export function PhoneApp() {
       <Top />
       <Buttons />
       <Panel />
+      {children}
       {loadError.value && <p class="note error">{loadError.value}</p>}
     </main>
   );

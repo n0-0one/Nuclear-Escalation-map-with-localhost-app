@@ -400,7 +400,7 @@ impl Host {
                         inner.engine = Engine::new(inner.engine.pack.clone());
                         inner.engine.set_settings(settings);
                     }
-                    inner.engine.reset_battle();
+                    inner.engine.leave_game();
                     let kept = inner.battle_path().and_then(|path| Kept::read(&path));
                     inner.engine.expect(kept);
                     let fresh = inner

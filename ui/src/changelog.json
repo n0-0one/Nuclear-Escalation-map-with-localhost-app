@@ -1,5 +1,28 @@
 [
  {
+  "version": "4.0.1",
+  "date": "2026-12-31",
+  "title": "The browser version, made for your phone too",
+  "manual": "2.9.0",
+  "sections": [
+   {
+    "title": "Phones and tablets",
+    "items": [
+     "The browser version now has a light page for phones and tablets, instead of the one made for a big screen. Look at any map, side and BR bracket, watch a demo battle, or see how to get your own battle on it.",
+     "A phone connected to the app lets you choose a map to look at while you wait for a battle."
+    ]
+   },
+   {
+    "title": "Fixed",
+    "items": [
+     "Ending a demo battle ends it at once. For a few seconds the app used to say \"Unknown map\".",
+     "Linux: after an update, the version installed as a package starts again by itself.",
+     "Linux: where a system cannot open an AppImage directly, the unpacked copies of older versions are cleaned up."
+    ]
+   }
+  ]
+ },
+ {
   "version": "4.0.0",
   "date": "2026-12-31",
   "title": "On your phone, on Linux, in the browser, and a much sharper eye",

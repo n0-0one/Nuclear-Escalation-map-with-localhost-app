@@ -134,7 +134,11 @@ onmessage = async ({ data }: MessageEvent<FromPage>) => {
     const answer = JSON.parse(ask(`command ${name}`, JSON.stringify(args ?? null)));
     if (answer?.error) return say({ id, error: answer.error });
     if (name === "demo_start") demo = true;
-    if (name === "demo_stop") [demo, lastLine] = [false, 0];
+    if (name === "demo_stop") {
+      [demo, lastLine] = [false, 0];
+      // nobody may be watching a game: the page has to hear from here that it is over
+      say({ news: ask("command snapshot", "null") });
+    }
     say({ id, ok: answer });
   }
 };

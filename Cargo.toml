@@ -5,7 +5,7 @@ members = ["crates/engine", "crates/web", "desktop"]
 default-members = ["crates/engine", "desktop"]
 
 [workspace.package]
-version = "4.0.0"
+version = "4.0.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app"

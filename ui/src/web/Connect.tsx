@@ -4,12 +4,11 @@
 import { signal } from "@preact/signals";
 import { command } from "../transport";
 import { snapshot, view } from "../store";
+import { handheld } from "./device";
 import { broken, connect, connection } from "./host";
 
 export const APP_PAGE = "https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest";
 const hidden = signal(false);
-/** Phones and tablets have no game to connect to. */
-const handheld = /iPhone|iPad|Android|Mobile/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const safari = /Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent);
 const firefox = /Firefox\//.test(navigator.userAgent);
 

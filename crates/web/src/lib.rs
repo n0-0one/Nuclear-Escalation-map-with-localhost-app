@@ -174,7 +174,7 @@ impl Page {
             }
             "demo_stop" => {
                 self.demo = None;
-                engine.reset_battle();
+                engine.leave_game();
             }
             "report_save" => {
                 let about = args["about"].clone();

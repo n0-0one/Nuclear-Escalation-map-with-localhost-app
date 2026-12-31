@@ -241,6 +241,20 @@ fn does_not_blame_this_battle_for_the_last_one() {
 }
 
 #[test]
+fn the_end_of_a_demo_is_the_end_at_once() {
+    let mut table = Table::sit_down(5);
+    table.play(40.0, |_| {});
+    assert_eq!(table.engine.snapshot().link, "battle");
+    table.engine.leave_game();
+    let after = table.engine.snapshot();
+    assert_eq!((after.link, after.unknown_map, after.contacts.len()), ("offline", false, 0));
+    // the battle that follows is recognised as ever
+    (table.sim, table.read) = (battle(&table.pack, 6), 0);
+    table.play(40.0, |_| {});
+    assert!(table.engine.snapshot().link == "battle" && table.engine.world().is_some());
+}
+
+#[test]
 fn a_restarted_game_is_read_from_its_first_message() {
     let (mut table, _, _) = ten_minutes_in();
     let last = table.sim.last_hud_id();

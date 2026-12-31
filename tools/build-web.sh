@@ -9,6 +9,6 @@ cargo build --release -p ntl-web --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/ntl_web.wasm ui/dist-web/engine.wasm
 rm -rf ui/dist-web/pack && cp -r data ui/dist-web/pack
 cp LICENSE NOTICE.md ui/dist-web/
-rm -f ui/dist-web/touch-icon.png
+cp docs/preview.jpg ui/dist-web/
 touch ui/dist-web/.nojekyll
 du -sh ui/dist-web

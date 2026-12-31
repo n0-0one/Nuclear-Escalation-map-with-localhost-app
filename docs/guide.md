@@ -51,6 +51,8 @@ It stays switched on until you switch it off, so the next time the phone finds t
 
 **Without the app:** open the [browser version](https://n0-0one.github.io/Nuclear-Escalation-map-with-localhost-app/) on the PC that runs War Thunder and click **Connect to War Thunder**. Your browser asks whether the page may reach apps on this device; choose **Allow**. It works in Chrome, Edge and Firefox. Safari does not allow it to any page. What only the app can do: your phone, the mini map, earlier battles, and following the battle while the page is closed.
 
+On a phone or tablet the same address shows every map, side and BR bracket to study, and a demo battle. Your own battle comes to it from the [app on your PC](#on-your-phone-or-tablet).
+
 ## Earlier battles
 
 The app keeps your last twelve battles by itself, about one or two megabytes each. When no battle is running, the side panel lists them; during one they are at the end of *Log*. Click one to watch it again: play it, or drag along the line at the bottom. The marks on it show when things were destroyed.
