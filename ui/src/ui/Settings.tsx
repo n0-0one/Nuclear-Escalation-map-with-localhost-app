@@ -130,7 +130,8 @@ export function SettingsDialog() {
       message.value = String((e as Error).message ?? e);
     }
   };
-  const swapped = settings.value?.colors_swapped ?? false;
+  const colours = settings.value?.colours ?? "auto";
+  const colourChoices: [typeof colours, string][] = [["auto", "Automatic"], ["usual", "Blue"], ["swapped", "Red"]];
   return (
     <div class="scrim" onClick={(e) => e.target === e.currentTarget && close()}>
       <div class="dialog material" role="dialog" aria-label="Settings">
@@ -144,7 +145,15 @@ export function SettingsDialog() {
 
           <h3>Game</h3>
           <div class="group">
-            <Toggle label="Swapped team colours" hint="Turn on if your game shows enemies in blue and friends in red" on={swapped} onClick={() => applySettings({ colors_swapped: !swapped })} />
+            <div class="row-info">
+              <span>
+                <b>Colour of your side</b>
+                <small>Automatic works with any colours you chose in the game.</small>
+              </span>
+              <div class="seg inline">
+                {colourChoices.map(([id, text]) => <button key={id} class={colours === id ? "on" : ""} onClick={() => applySettings({ colours: id })}>{text}</button>)}
+              </div>
+            </div>
           </div>
           <div class="buttons">
             {s.recording ? (

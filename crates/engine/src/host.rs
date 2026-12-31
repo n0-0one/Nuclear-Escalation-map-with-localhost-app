@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Deserialize)]
@@ -57,10 +57,20 @@ struct Recorder {
     last_objects: f64,
 }
 
+/// The latest state of the battle, for everybody who shows it.
+pub struct Picture {
+    /// Goes up with every new one.
+    pub version: u64,
+    pub snapshot: crate::engine::Snapshot,
+    pub demo: Option<Value>,
+    /// All of it as JSON.
+    pub text: String,
+}
+
 struct Inner {
     engine: Engine,
     demo: Option<Demo>,
-    latest: Arc<String>,
+    latest: Arc<Picture>,
     settings_path: Option<PathBuf>,
     record_dir: Option<PathBuf>,
     recorder: Option<Recorder>,
@@ -111,6 +121,8 @@ struct DemoState {
 #[derive(Clone)]
 pub struct Host {
     inner: Arc<Mutex<Inner>>,
+    /// Number of the latest picture; tells those who wait for a new one.
+    published: Arc<(Mutex<u64>, Condvar)>,
     /// The connection to the game has a lock of its own: a page can take the
     /// game a second to answer, and the interface must never wait for that.
     /// Take it before `inner` or without it, never while holding `inner`.
@@ -141,7 +153,9 @@ impl Host {
             engine.expect(Kept::read(&path.with_file_name("battle.json")));
         }
         let link = game_base.as_deref().map_or_else(Link::new, Link::with_base);
-        let latest = Arc::new(serde_json::to_string(&engine.snapshot()).unwrap_or_default());
+        let snapshot = engine.snapshot();
+        let text = serde_json::to_string(&Published { snapshot: &snapshot, demo: None, recording: None }).unwrap_or_default();
+        let latest = Arc::new(Picture { version: 1, snapshot, demo: None, text });
         let host = Host {
             inner: Arc::new(Mutex::new(Inner {
                 engine,
@@ -153,6 +167,7 @@ impl Host {
                 game_base,
                 kept_at: 0.0,
             })),
+            published: Arc::new((Mutex::new(1), Condvar::new())),
             link: Arc::new(Mutex::new(link)),
             stop: Arc::new(AtomicBool::new(false)),
         };
@@ -183,7 +198,7 @@ impl Host {
                 let pages = if record { Recorder::read(&link) } else { Vec::new() };
                 (frame, pages)
             });
-            let (text, pause) = {
+            let (picture, pause) = {
                 let mut guard = self.inner.lock().unwrap();
                 let inner = &mut *guard;
                 let frame = match &mut inner.demo {
@@ -237,15 +252,22 @@ impl Host {
                         .map(|r| r.path.display().to_string()),
                 })
                 .unwrap_or_default();
-                inner.latest = Arc::new(text.clone());
                 let pause = match snapshot.link {
                     "battle" => 330,
                     "menu" => 1000,
                     _ => 2000,
                 };
-                (text, if inner.demo.is_some() { 330 } else { pause })
+                let demo = inner.demo.as_ref().map(|d| json!({ "speed": d.speed }));
+                let picture = Arc::new(Picture { version: inner.latest.version + 1, snapshot, demo, text });
+                inner.latest = picture.clone();
+                (picture, if inner.demo.is_some() { 330 } else { pause })
             };
-            on_snapshot(&text);
+            {
+                let (number, news) = &*self.published;
+                *number.lock().unwrap() = picture.version;
+                news.notify_all();
+            }
+            on_snapshot(&picture.text);
             // Sleep in short slices so a command (demo start) takes effect quickly.
             let until = Instant::now() + Duration::from_millis(pause);
             while Instant::now() < until && !self.stop.load(Ordering::Relaxed) {
@@ -262,8 +284,15 @@ impl Host {
         self.inner.lock().unwrap().keep_battle();
     }
 
-    pub fn snapshot_json(&self) -> Arc<String> {
+    pub fn picture(&self) -> Arc<Picture> {
         self.inner.lock().unwrap().latest.clone()
+    }
+
+    /// Waits for a newer picture than number `since`. Returns the latest number.
+    pub fn wait(&self, since: u64, longest: Duration) -> u64 {
+        let (number, news) = &*self.published;
+        let number = number.lock().unwrap();
+        *news.wait_timeout_while(number, longest, |n| *n <= since).unwrap().0
     }
 
     pub fn pack(&self) -> Arc<Pack> {
@@ -283,7 +312,7 @@ impl Host {
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;
         match name {
-            "snapshot" => serde_json::from_str(&inner.latest).map_err(|e| e.to_string()),
+            "snapshot" => serde_json::from_str(&inner.latest.text).map_err(|e| e.to_string()),
             "set_settings" => {
                 let settings: Settings = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 inner.engine.set_settings(settings);

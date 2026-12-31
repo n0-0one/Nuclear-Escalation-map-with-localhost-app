@@ -1,8 +1,9 @@
 //! Battle tracking engine for Nuclear Thunder Live.
 //!
-//! The engine has no user interface and performs no network access of its
-//! own except for [`link`], which only ever talks to the game's read-only
-//! web interface on this computer (127.0.0.1:8111).
+//! The engine has no user interface. Only two parts of it use the network:
+//! `link` reads the game's own page on this computer (127.0.0.1:8111), and
+//! `serve` shows the app in a browser tab and, when the user switches that on,
+//! on phones in the same local network.
 
 pub mod colours;
 pub mod convoy;
@@ -12,12 +13,15 @@ pub mod geo;
 #[cfg(feature = "link")]
 pub mod host;
 pub mod ident;
-#[cfg(feature = "link")]
-pub mod link;
 pub mod keep;
 pub mod ledger;
+#[cfg(feature = "link")]
+pub mod link;
+pub mod lite;
 pub mod pack;
 pub mod roads;
+#[cfg(feature = "serve")]
+pub mod serve;
 pub mod sim;
 pub mod telemetry;
 pub mod world;

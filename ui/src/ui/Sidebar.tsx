@@ -148,14 +148,14 @@ function Log({ s, v }: { s: Snapshot; v: Variant }) {
       <h3>Battle log</h3>
       {(s.suspects?.length ?? 0) > 0 && (
         <>
-          <p class="hint">Kills the game reported where it is not known yet which unit it was. Places it can still be are marked "?" on the map (when there are a few); the app settles it once the others are seen alive.</p>
+          <p class="hint">Kills the game reported where it is not known yet which unit it was. Places it can still be are marked "?" on the map (when there are a few); the app settles it as soon as one of them is likely enough.</p>
           <div class="list">
             {s.suspects!.map((sus, i) => {
               const first = sus.units[0];
               return (
                 <button class="line log maybe" key={i} disabled={!first} onClick={() => first && go(first[0], v)}>
                   <span class="num">{clock(Math.max(0, (s.battle.clock_s ?? 0) - sus.ago_s))}</span>
-                  <span>{sus.name} destroyed · {sus.count === 0 ? "no known place left" : sus.count === 1 ? "one place left" : `one of ${sus.count} places`}</span>
+                  <span>{sus.name} destroyed · {sus.count === 0 ? "no known place left" : first ? `${siteName(v.sites[first[0]])}, ${first[2]}% sure${sus.count > 1 ? ` · ${sus.count} places` : ""}` : `one of ${sus.count} places`}</span>
                 </button>
               );
             })}

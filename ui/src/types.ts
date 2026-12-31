@@ -61,7 +61,8 @@ export type Status = "unknown" | "alive" | "destroyed";
 export type Proof = "none" | "likely" | "confirmed" | "manual";
 
 export interface Settings {
-  colors_swapped: boolean; strike_radius_m: number; strike_min_units: number; alert_lead_s: number;
+  /** Which colours the game shows the two sides in: worked out by itself, or as the user says. */
+  colours: "auto" | "usual" | "swapped"; strike_radius_m: number; strike_min_units: number; alert_lead_s: number;
   manual_level: string | null; manual_variant: string | null; manual_team: number | null; manual_era: string | null;
 }
 export interface Player { p: V2; dir: V2; alt_m: number | null; tas_kmh: number | null; vehicle: string | null; vehicle_name: string | null; br: number | null; grid: string | null }
@@ -93,6 +94,6 @@ export interface Snapshot {
   ships?: ShipView[];
   suspects?: Suspect[];
 }
-/** A kill-feed line whose unit is not known yet, and the units it can still be. */
-export interface Suspect { name: string; ago_s: number; count: number; units: [number, number][] }
+/** A kill-feed line whose unit is not known yet, and the units it can still be: site, slot and chance in percent, most likely first. */
+export interface Suspect { name: string; ago_s: number; count: number; units: [number, number, number][] }
 export interface ShipView { site: number; p: V2; dir: V2; state: "observed" | "predicted" | "estimated"; unseen_s: number | null; destroyed: boolean }
