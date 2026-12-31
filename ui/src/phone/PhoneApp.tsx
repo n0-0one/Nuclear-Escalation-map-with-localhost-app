@@ -58,7 +58,7 @@ function Top() {
         <i class={line.value === "lost" ? "off" : isLive.value ? "on" : "idle"} />
         {state ?? <><b>{map ?? "Unknown map"}</b>{era && <span>{br(era.br)}</span>}{now() !== null && <span class="num">{clock(now()!)}</span>}</>}
       </div>
-      {line.value === "lost" && <p class="note">Is the app still open there, and is this device in the same Wi-Fi? It connects again by itself.</p>}
+      {line.value === "lost" && <p class="note">Is the app still open there, and is this device in the same Wi-Fi? Then it connects again by itself. If not, scan the code in the app once more: the PC may have a new address.</p>}
       {g && (
         <div class={`guide ${g.on ? "on" : ""}`}>
           <small>{g.name}{g.left > 0 && ` · then ${g.left} more`}</small>

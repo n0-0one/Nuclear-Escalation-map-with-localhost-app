@@ -9,7 +9,7 @@ Everything the app knows about the event lives in the `data/` folder (about 24 M
 | `levels/<map>.json` | Every site and unit position for both side layouts and all BR brackets |
 | `levels/<map>.roads.json` | Road network used to route columns |
 | `levels/<map>.lines.json` | The same roads for drawing: those on the map picture in its own colour, and those the picture leaves out |
-| `levels/<map>.webp`, `.height.webp` | Map picture and terrain heights |
+| `levels/<map>.webp`, `.small.webp`, `.height.webp` | Map picture, the same one smaller for phones, and terrain heights |
 | `units/*.webp` | Small unit pictures: from the game's files, or where those have none a screenshot from the game or a photograph (`photo_*`) |
 
 ## Staying current after game updates
