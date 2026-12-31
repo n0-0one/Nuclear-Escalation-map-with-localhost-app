@@ -1,8 +1,19 @@
 # Tries the finished downloads in ./out on a fresh Windows (see .github/workflows/ci.yml).
 #
 #   ./tools/try-windows.ps1 installed | portable | recovery | update
-param([Parameter(Mandatory)][ValidateSet("installed", "portable", "recovery", "update")][string]$What)
+#
+# "released" is for the moment after a release: it downloads the version before,
+# presses Update in it and expects the new one to come up.
+param([Parameter(Mandatory)][ValidateSet("installed", "portable", "recovery", "update", "released")][string]$What)
 $ErrorActionPreference = "Stop"
+if ($What -eq "released") {
+  $before = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=2" -q ".[].tag_name")[1]
+  Write-Host "The version before is $before."
+  New-Item -ItemType Directory -Force out | Out-Null
+  foreach ($file in "Nuclear-Thunder-Live-Setup.exe", "Nuclear-Thunder-Live-Portable.zip") {
+    Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$before/$file" -OutFile "out/$file"
+  }
+}
 $setup = (Resolve-Path out/Nuclear-Thunder-Live-Setup.exe).Path
 $zip = (Resolve-Path out/Nuclear-Thunder-Live-Portable.zip).Path
 $installed = Join-Path $env:LOCALAPPDATA "Nuclear Thunder Live"
@@ -84,6 +95,11 @@ switch ($What) {
     $before = Join-Path (Split-Path $exe) "before.exe"
     Copy-Item (Join-Path $old "Nuclear-Thunder-Live\Nuclear-Thunder-Live.exe") $before
     Try-App $exe @("--takeover", $before)
+  }
+  "released" {
+    Run-Setup @("/S")
+    Try-App (Installed-Program) @("--update-now")
+    Try-App (Unpack (Join-Path $env:RUNNER_TEMP "released")) @("--update-now")
   }
   "update" {
     Try-App (Unpack (Join-Path $env:RUNNER_TEMP "update")) @("--update")

@@ -12,7 +12,8 @@
 //   --use         sliders, sizes and the mini map window
 //   --uninstall   the "Delete everything" button
 //   --recover     ends or freezes the processes that draw the window, one after the other
-//   --update      installs the newest published version from inside the app
+//   --update      presses Update in a copy that is made to believe it is an old one
+//   --update-now  presses Update in a copy that really is an old one
 //   --takeover <old.exe>  starts while the old version, on the same data, is still closing
 //   --restarts <times>    opens and closes it again and again
 
@@ -239,19 +240,33 @@ async function restarts(times) {
 
 /** The button in the app: download, check, install, restart. */
 async function update(main) {
-  const [old, before] = [app.pid, version()];
-  await main.getByText(/^Version .* is out$/).waitFor({ timeout: 30000 });
+  const [old, before, start] = [app.pid, version(), Date.now()];
+  const offer = main.locator(".update");
+  await until("the Update button", 240, async () => {
+    if (await offer.count()) return true;
+    if (Date.now() - start > 20000) {
+      // it may have been told to wait by GitHub: ask again the way a person would
+      if (!(await main.locator(".dialog").count())) await main.getByTitle("Settings").click();
+      await main.getByRole("button", { name: "Check now" }).click();
+      await sleep(8000);
+      console.log(`    Settings say: ${await main.locator(".hint.strong").innerText().catch(() => "nothing")}`);
+      await main.keyboard.press("Escape");
+      await sleep(15000);
+    }
+    return false;
+  });
+  await sleep(500);
   await main.screenshot({ path: join(out, "update-offered.png") });
-  const latest = (await main.locator(".update").innerText()).match(/[\d.]+/)[0];
-  console.log(`    this build is ${before}, the newest published version is ${latest}`);
-  await main.getByRole("button", { name: "Update now" }).click();
+  const latest = (await offer.innerText()).match(/[\d.]+/)[0];
+  console.log(`    this is ${before}, the newest published version is ${latest}`);
+  const banner = main.getByRole("button", { name: "Update now" });
+  await ((await banner.count()) ? banner : offer).click();
   await sleep(700);
   await main.screenshot({ path: join(out, "update-running.png") }).catch(() => {});
   await until("the app to close for the update", 180, () => exited !== null);
   check(true, "the app downloaded the new version and made way for it");
   await until("the new version in place", 120, () => version() === latest);
   check(true, `version ${latest} is in place`);
-  if (latest === "3.0.0") return console.log("    3.0.0 cannot wait for the version before it to close, so there is nothing more to see");
   const [now] = await until("the new version to start by itself", 60, () => {
     const ids = running().filter((id) => id !== old);
     return ids.length ? ids : null;
@@ -285,11 +300,12 @@ try {
     app = start(exe, flags.includes("--update") ? { NTL_PRETEND_VERSION: "1.0.0" } : {});
   }
   const main = await mainPage(90);
-  await sleep(flags.includes("--update") ? 500 : 5000);
+  const updating = flags.includes("--update") || flags.includes("--update-now");
+  await sleep(updating ? 500 : 5000);
   if (old) check(look("takeover").colours > 200, "the new version opened its window while the old one was closing");
   if (flags.includes("--use")) await use(main);
   if (flags.includes("--recover")) await recover(main);
-  if (flags.includes("--update")) await update(main);
+  if (updating) await update(main);
   if (flags.includes("--uninstall")) await uninstall(main);
   else app.kill();
   process.exit(0);
