@@ -245,6 +245,7 @@ export function startMap(host: HTMLElement): () => void {
     if (!s) return;
 
     // many enemies in one place
+    const said: [number, number][] = [];
     for (const crowd of crowds.value) {
       const x = sx(crowd.p[0]), y = sy(crowd.p[1]), r = Math.max(20, crowd.r * cam.ppm);
       if (!inView(x, y, r)) continue;
@@ -255,6 +256,8 @@ export function startMap(host: HTMLElement): () => void {
       ctx.strokeStyle = COLOR.amber;
       ctx.lineWidth = 2;
       ctx.stroke();
+      if (said.some(([sx, sy]) => Math.hypot(sx - x, sy - y) < 64)) continue; // no room for another text
+      said.push([x, y]);
       label(ctx, `${crowd.count} enemies`, x, y + r + 3, COLOR.amber, 12);
     }
     for (const c of s.contacts) {

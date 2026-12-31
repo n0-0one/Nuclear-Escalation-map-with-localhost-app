@@ -482,7 +482,7 @@ impl Doors {
                 let keep = if name.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
                 let answer = Answer::new(200, bytes).with("Content-Type", kind.as_str()).with("Cache-Control", keep);
                 if kind.starts_with("text/html") {
-                    answer.with("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+                    answer.with("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; frame-ancestors 'none'")
                 } else {
                     answer
                 }
