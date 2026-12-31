@@ -331,16 +331,23 @@ impl std::fmt::Display for PackError {
 }
 impl std::error::Error for PackError {}
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, PackError> {
-    let bytes = std::fs::read(path).map_err(|e| PackError(format!("{}: {e}", path.display())))?;
-    serde_json::from_slice(&bytes).map_err(|e| PackError(format!("{}: {e}", path.display())))
+fn read_json<T: serde::de::DeserializeOwned>(files: &dyn Fn(&str) -> Result<Vec<u8>, String>, name: &str) -> Result<T, PackError> {
+    let bytes = files(name).map_err(|e| PackError(format!("{name}: {e}")))?;
+    serde_json::from_slice(&bytes).map_err(|e| PackError(format!("{name}: {e}")))
 }
 
 impl Pack {
-    /// Loads and sanity-checks a pack. A level that fails to parse is skipped
-    /// rather than taking the whole app down.
+    /// Loads a pack from its folder.
     pub fn load(dir: &Path) -> Result<Pack, PackError> {
-        let mut core: Core = read_json(&dir.join("core.json"))?;
+        let mut pack = Pack::read(&|name| std::fs::read(dir.join(name)).map_err(|e| e.to_string()))?;
+        pack.dir = dir.to_path_buf();
+        Ok(pack)
+    }
+
+    /// Loads and sanity-checks a pack; `files` hands out its files by name. A level
+    /// that fails to parse is skipped rather than taking the whole app down.
+    pub fn read(files: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<Pack, PackError> {
+        let mut core: Core = read_json(files, "core.json")?;
         // written the way feed lines are read
         core.hud.names = std::mem::take(&mut core.hud.names)
             .into_iter()
@@ -361,7 +368,7 @@ impl Pack {
             if reference.file.contains("..") || reference.file.starts_with('/') {
                 continue;
             }
-            let Ok(mut level) = read_json::<Level>(&dir.join(&reference.file)) else {
+            let Ok(mut level) = read_json::<Level>(files, &reference.file) else {
                 continue;
             };
             if level.variants.is_empty()
@@ -372,7 +379,7 @@ impl Pack {
             }
             if let Some(name) = level.roads.clone() {
                 if !name.contains("..") && !name.contains('/') {
-                    if let Ok(file) = read_json::<RoadFile>(&dir.join("levels").join(name)) {
+                    if let Ok(file) = read_json::<RoadFile>(files, &format!("levels/{name}")) {
                         level.road_file = file;
                     }
                 }
@@ -383,7 +390,7 @@ impl Pack {
             return Err(PackError("data pack contains no usable map".into()));
         }
         Ok(Pack {
-            dir: dir.to_path_buf(),
+            dir: PathBuf::new(),
             core,
             levels,
         })

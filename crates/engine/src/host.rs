@@ -3,48 +3,20 @@
 //! development server are both thin wrappers around this.
 
 use crate::blackbox::BlackBox;
+use crate::console;
 use crate::engine::{Engine, Settings};
 use crate::keep::Kept;
 use crate::link::Link;
 use crate::pack::Pack;
 use crate::sim::Sim;
 use crate::tape::Tape;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-
-#[derive(Debug, Deserialize)]
-struct DemoArgs {
-    level: String,
-    #[serde(default)]
-    variant: Option<String>,
-    #[serde(default)]
-    era: Option<String>,
-    #[serde(default = "team_one")]
-    team: u8,
-    #[serde(default = "speed_one")]
-    speed: f64,
-}
-fn team_one() -> u8 {
-    1
-}
-fn speed_one() -> f64 {
-    1.0
-}
-
-#[derive(Debug, Deserialize)]
-struct MarkArgs {
-    site: u16,
-    #[serde(default)]
-    slot: Option<u16>,
-    /// true = destroyed, false = alive, absent = forget the manual mark.
-    #[serde(default)]
-    destroyed: Option<bool>,
-}
 
 /// What is shown instead of the game.
 enum Stage {
@@ -231,13 +203,7 @@ impl Host {
                         })
                     }
                     Some(Demo { stage: Stage::Sim(sim), speed, last_hud }) => {
-                        // Advance in small steps so fast-forward stays stable.
-                        let mut remaining = dt * *speed;
-                        while remaining > 0.0 {
-                            let step = remaining.min(0.4);
-                            sim.step(step);
-                            remaining -= step;
-                        }
+                        console::advance(sim, dt * *speed);
                         let frame = sim.frame(*last_hud);
                         *last_hud = sim.last_hud_id();
                         Some(frame)
@@ -363,29 +329,12 @@ impl Host {
         let inner = &mut *guard;
         match name {
             "snapshot" => serde_json::from_str(&inner.latest.text).map_err(|e| e.to_string()),
-            "set_settings" => {
-                let settings: Settings = serde_json::from_value(args).map_err(|e| e.to_string())?;
-                inner.engine.set_settings(settings);
-                inner.save_settings();
-                Ok(json!(inner.engine.settings()))
-            }
-            "mark" => {
-                let mark: MarkArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
-                inner.engine.mark(mark.site, mark.slot, mark.destroyed);
-                Ok(Value::Null)
-            }
-            "capture" => {
-                let site = args
-                    .get("site")
-                    .and_then(Value::as_u64)
-                    .ok_or("site missing")? as u16;
-                let team = args
-                    .get("team")
-                    .and_then(Value::as_u64)
-                    .map(|t| t as u8)
-                    .filter(|t| (1..=2).contains(t));
-                inner.engine.capture(site, team);
-                Ok(Value::Null)
+            "set_settings" | "mark" | "capture" => {
+                let done = console::command(&mut inner.engine, name, &args).unwrap_or(Ok(Value::Null));
+                if name == "set_settings" && done.is_ok() {
+                    inner.save_settings();
+                }
+                done
             }
             "reset_battle" => {
                 inner.engine.reset_battle();
@@ -395,34 +344,13 @@ impl Host {
                 Ok(Value::Null)
             }
             "demo_start" => {
-                let demo: DemoArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
-                let pack = inner.engine.pack.clone();
-                let level = pack
-                    .levels
-                    .iter()
-                    .position(|l| l.id == demo.level)
-                    .ok_or("Unknown map")?;
-                let variant = demo
-                    .variant
-                    .as_deref()
-                    .and_then(|v| pack.levels[level].variants.iter().position(|x| x.id == v))
-                    .unwrap_or(0);
-                let era = demo
-                    .era
-                    .as_deref()
-                    .and_then(|e| pack.era_index(e))
-                    .unwrap_or(pack.core.eras.len() - 1);
-                let team = if demo.team == 2 { 2 } else { 1 };
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(7, |d| d.as_secs());
+                let (sim, speed) = console::demo(&inner.engine.pack, &args, seed)?;
                 inner.keep_battle();
                 inner.engine.reset_battle();
-                inner.demo = Some(Demo {
-                    stage: Stage::Sim(Box::new(Sim::new(pack, level, variant, era, team, seed))),
-                    speed: demo.speed.clamp(0.25, 20.0),
-                    last_hud: 0,
-                });
+                inner.demo = Some(Demo { stage: Stage::Sim(Box::new(sim)), speed, last_hud: 0 });
                 Ok(Value::Null)
             }
             "demo_speed" => {

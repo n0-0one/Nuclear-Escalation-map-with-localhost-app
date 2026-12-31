@@ -29,6 +29,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run the engine against simulated battles on every map
         run: cargo test --release -p ntl-engine --features dev
+      - name: The engine inside a web page
+        run: rustup target add wasm32-unknown-unknown && cargo build --release -p ntl-web --target wasm32-unknown-unknown
       - name: How well the engine recognises battles and destroyed targets
         run: cargo run --release -p ntl-engine --example measure
       - name: Check the data pipeline code
@@ -47,6 +49,8 @@ jobs:
       - run: npm ci
         working-directory: ui
       - run: npm run build
+        working-directory: ui
+      - run: npm run build:web
         working-directory: ui
       - name: Test the map's geometry
         run: node --test "test/*.test.ts"
@@ -266,6 +270,7 @@ jobs:
     needs: [engine, interface, build, try, linux, try-linux]
     permissions:
       contents: write # publish a release
+      actions: write # start the workflow that publishes the browser version
       id-token: write # sign the statement about how the downloads were built
       attestations: write
     steps:
@@ -311,6 +316,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release || github.ref_name }}
         run: node tools/label-downloads.mjs
+      - name: Bring the browser version up to date
+        continue-on-error: true # the owner may not have switched the website on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run web.yml --repo "$GITHUB_REPOSITORY" --ref main -f ref="${{ inputs.release || github.ref_name }}"
 
   # Everybody who has the version before gets this one through its Update button.
   released:

@@ -12,8 +12,10 @@ name = "ntl_engine"
 default = ["link"]
 # HTTP client for the game's local telemetry port.
 link = ["dep:ureq", "dep:flate2"]
+# Problem reports: remembers what the game said, and packs it into one file.
+report = ["dep:flate2", "dep:zip"]
 # Shows the app in a browser tab and on phones in the same network.
-serve = ["link", "dep:if-addrs", "dep:qrcodegen", "dep:zip"]
+serve = ["link", "report", "dep:if-addrs", "dep:qrcodegen"]
 # Development server: hosts the UI in a browser and can stand in for the game.
 dev = ["serve"]
 

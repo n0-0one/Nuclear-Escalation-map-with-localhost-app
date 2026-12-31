@@ -295,6 +295,23 @@ pub fn parse_mission(text: &str) -> Option<String> {
     )
 }
 
+/// Reads the pages of one poll, live ones or recorded ones.
+pub fn frame_of<'a>(pages: impl IntoIterator<Item = (&'a str, &'a str)>) -> Frame {
+    let mut frame = Frame::default();
+    for (path, text) in pages {
+        match path.split('?').next().unwrap_or("") {
+            "/map_obj.json" => (frame.reachable, frame.objects) = (true, parse_map_obj(text)),
+            "/map_info.json" => frame.map_info = parse_map_info(text),
+            "/hudmsg" => frame.hud = parse_hudmsg(text).unwrap_or_default(),
+            "/indicators" => frame.vehicle = parse_indicators(text),
+            "/state" => frame.flight = parse_state(text),
+            "/mission.json" => frame.mission_status = parse_mission(text),
+            _ => {}
+        }
+    }
+    frame
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

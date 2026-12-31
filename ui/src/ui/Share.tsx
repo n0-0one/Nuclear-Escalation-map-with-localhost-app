@@ -3,7 +3,8 @@
 
 import { signal } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
-import { command, isDesktop, shell } from "../transport";
+import { command, isDesktop, isWeb, shell } from "../transport";
+import { APP_PAGE } from "../web/Connect";
 import { Icon } from "./shared";
 
 interface Address { ip: string; name: string; url: string; qr: [number, string] }
@@ -58,7 +59,7 @@ export function ShareDialog() {
   const [waited, setWaited] = useState(0);
   const shown = shareOpen.value, s = status.value;
   useEffect(() => {
-    if (!shown) return;
+    if (!shown || isWeb) return;
     setWaited(0);
     ask("status");
     const timer = setInterval(() => (ask("status"), setWaited((n) => n + 1.5)), 1500);
@@ -76,7 +77,12 @@ export function ShareDialog() {
           <button class="tool plain" onClick={close} aria-label="Close">{Icon.close}</button>
         </header>
         <div class="dialog-body">
-          {!s?.open ? (
+          {isWeb ? (
+            <>
+              <p class="lead">Your phone or tablet can show this battle too, next to your screen. A web page is not allowed to let other devices in, so that needs the app. It is free and brings this same map along.</p>
+              <a class="primary wide" href={APP_PAGE} target="_blank" rel="noopener">Get the app</a>
+            </>
+          ) : !s?.open ? (
             <>
               <p class="lead">The live map next to your screen: on an iPhone, iPad or Android device. Nothing to install there.</p>
               <button class="primary wide" disabled={busy.value} onClick={() => ask("open")}>{busy.value ? "Opening…" : "Connect a phone"}</button>

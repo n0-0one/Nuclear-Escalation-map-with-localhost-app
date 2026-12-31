@@ -1,7 +1,8 @@
 import { recentProblems } from "../health";
 import { APP_VERSION, changelogOpen } from "./Changelog";
 import { signal } from "@preact/signals";
-import { command, isDesktop, shell } from "../transport";
+import { command, isDesktop, isWeb, shell } from "../transport";
+import { APP_PAGE } from "../web/Connect";
 import { applySettings, core, manifest, prefs, setPref, settings, snapshot, view } from "../store";
 import { settingsOpen } from "./Bar";
 import { Icon, Slider, Stepper } from "./shared";
@@ -157,7 +158,7 @@ export function SettingsDialog() {
             </div>
           </div>
           <div class="buttons">
-            {s.recording ? (
+            {isWeb ? null : s.recording ? (
               <button onClick={() => command("record", { on: false })}>Stop recording</button>
             ) : (
               <button onClick={() => command("record", { on: true }).catch((e) => (message.value = String(e.message)))} disabled={!!s.demo}>Record this battle</button>
@@ -224,11 +225,12 @@ export function SettingsDialog() {
                     ? `Version ${appUpdate.value.latest} is available.`
                     : appUpdate.value
                       ? "You have the latest version."
-                      : isDesktop ? "Looks for a new version every minute." : "Running in a browser."}
+                      : isDesktop ? "Looks for a new version every minute." : isWeb ? "Browser version. The app adds your phone, a mini map over the game and works with the page closed." : "Running in a browser."}
                 </small>
               </span>
               <span class="row-buttons">
                 <button onClick={() => (close(), (changelogOpen.value = true))}>Changelog</button>
+                {isWeb && <a class="button" href={APP_PAGE} target="_blank" rel="noopener">Get the app</a>}
                 {isDesktop && !appUpdate.value?.newer && <button onClick={() => checkForUpdate(true)}>Check now</button>}
                 {appUpdate.value?.newer && <button class="primary" disabled={!!updating.value} onClick={() => (close(), installUpdate())}>Update now</button>}
               </span>

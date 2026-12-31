@@ -1,0 +1,68 @@
+name: Browser version
+
+# Puts the version that needs no download on the project's website (GitHub
+# Pages): after a release, and after new map data. The owner switches the site on
+# once: Settings > Pages > Source: GitHub Actions.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "What to publish: a tag or branch. Empty: the newest release."
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: web
+  cancel-in-progress: false
+
+jobs:
+  web:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Which version
+        id: which
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: echo "ref=${REF:-$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.which.outputs.ref }}
+      - name: Is the website switched on?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" > /dev/null 2>&1; then
+            echo "::error::The website is not switched on yet: Settings > Pages > Source: GitHub Actions. Then run this again."
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Use the newest published map data, when there is any
+        run: git fetch --depth 1 origin data-feed && git checkout FETCH_HEAD -- data || echo "Using the data in this version."
+      - name: Build
+        run: |
+          (cd ui && npm ci)
+          tools/build-web.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ui/dist-web
+      - id: deploy
+        uses: actions/deploy-pages@v4

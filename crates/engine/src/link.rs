@@ -117,7 +117,7 @@ impl Link {
             7 => self.page("/mission.json", "/mission.json", &mut pages),
             _ => None,
         };
-        let frame = frame_of(pages.iter().map(|(name, text)| (*name, text.as_str())));
+        let frame = telemetry::frame_of(pages.iter().map(|(name, text)| (*name, text.as_str())));
         if let Some(max) = frame.hud.iter().map(|l| l.id).max() {
             self.last_dmg = self.last_dmg.max(max);
         }
@@ -127,23 +127,6 @@ impl Link {
 
 /// What the game answered: the page and its text.
 pub type Pages = Vec<(&'static str, String)>;
-
-/// Reads the pages of one poll, live ones or recorded ones.
-pub fn frame_of<'a>(pages: impl IntoIterator<Item = (&'a str, &'a str)>) -> Frame {
-    let mut frame = Frame::default();
-    for (path, text) in pages {
-        match path.split('?').next().unwrap_or("") {
-            "/map_obj.json" => (frame.reachable, frame.objects) = (true, telemetry::parse_map_obj(text)),
-            "/map_info.json" => frame.map_info = telemetry::parse_map_info(text),
-            "/hudmsg" => frame.hud = telemetry::parse_hudmsg(text).unwrap_or_default(),
-            "/indicators" => frame.vehicle = telemetry::parse_indicators(text),
-            "/state" => frame.flight = telemetry::parse_state(text),
-            "/mission.json" => frame.mission_status = telemetry::parse_mission(text),
-            _ => {}
-        }
-    }
-    frame
-}
 
 impl Default for Link {
     fn default() -> Self {

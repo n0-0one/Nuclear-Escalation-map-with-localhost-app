@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { MapView } from "./map/MapView";
 import { level, loadError, notice, noticeRestart, prefs, snapshot } from "./store";
-import { isDesktop, shell } from "./transport";
+import { isDesktop, isWeb, shell } from "./transport";
 import { Bar, openPopover, settingsOpen, ThreatChip } from "./ui/Bar";
 import { UpdateBanner } from "./ui/Update";
 import { bannerShown, fighting, startUpdateChecks } from "./ui/updates";
@@ -15,6 +15,7 @@ import { ShareDialog, shareOpen, watchShare } from "./ui/Share";
 import { ReportDialog, reportOpen } from "./ui/Report";
 import { guest, line } from "./remote";
 import { Pair } from "./Pair";
+import { Connect } from "./web/Connect";
 import { cancelUninstall, UninstallDialog } from "./ui/Uninstall";
 
 const cursor = signal<[number, number] | null>(null);
@@ -65,7 +66,7 @@ function useShortcuts() {
     startUpdateChecks();
     announceUpdate();
     if (isDesktop) watchShare();
-    else {
+    else if (!isWeb) {
       // only the player's own computer may let others in
       const stop = line.subscribe((state) => state === "on" && !guest.peek() && (setTimeout(() => stop()), watchShare()));
     }
@@ -145,6 +146,7 @@ export function App() {
         )}
         <UpdateBanner />
       </div>
+      {isWeb && <Safe name="Connect"><Connect /></Safe>}
       <Safe name="Settings"><SettingsDialog /></Safe>
       <Safe name="Changelog"><Changelog /></Safe>
       <Safe name="Phone"><ShareDialog /></Safe>

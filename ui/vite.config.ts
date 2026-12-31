@@ -8,7 +8,7 @@ const { version } = JSON.parse(readFileSync(new URL("./package.json", import.met
 export default defineConfig({
   base: "./",
   plugins: [preact()],
-  define: { __APP_VERSION__: JSON.stringify(version) },
+  define: { __APP_VERSION__: JSON.stringify(version), __WEB__: "false" },
   build: {
     // phones a few years old have to run it too
     target: ["es2020", "safari14", "chrome87"], sourcemap: false, assetsInlineLimit: 0, chunkSizeWarningLimit: 400,

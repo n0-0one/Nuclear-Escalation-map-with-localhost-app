@@ -8,10 +8,15 @@ import { recentProblems } from "../health";
 import { prefs, snapshot } from "../store";
 import { command, isDesktop, shell } from "../transport";
 import { size } from "./format";
+import { APP_VERSION } from "./Changelog";
 import { Icon } from "./shared";
 
 interface Shot { name: string; data: string; url: string; bytes: number }
-interface Done { path: string; folder: string; name: string; bytes: number; files: string[]; left_out: number }
+interface Done {
+  path: string; folder: string; name: string; bytes: number; files: string[]; left_out: number;
+  /** The file itself (base64), where there is nobody else to save it. */
+  data?: string;
+}
 
 export const reportOpen = signal(false);
 const text = signal("");
@@ -77,7 +82,16 @@ async function save() {
   busy.value = true;
   problem.value = "";
   try {
-    done.value = await command<Done>("report_save", { kind: kind.value, text: text.value, page: page(), pictures: shots.value.map(({ name, data }) => ({ name, data })) });
+    const about = { version: `${APP_VERSION} (browser version)` };
+    const made = await command<Done>("report_save", { kind: kind.value, text: text.value, page: page(), about, pictures: shots.value.map(({ name, data }) => ({ name, data })) });
+    if (made.data) {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await (await fetch(`data:application/zip;base64,${made.data}`)).blob());
+      link.download = made.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    }
+    done.value = made;
   } catch (error) {
     problem.value = `The report could not be made: ${(error as Error).message ?? error}`;
   }

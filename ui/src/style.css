@@ -468,3 +468,16 @@ button.danger, .row-info button.danger, .dialog footer button.danger { backgroun
 .steps .file { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; padding: 9px 12px; border-radius: 10px; background: var(--fill); }
 .steps .file small { display: block; }
 .dialog footer button.primary { background: var(--blue); color: #fff; }
+
+/* ----------------------------------------- the version without a download */
+.hello { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); width: min(520px, calc(100vw - 24px)); padding: 20px 22px; border-radius: 18px; z-index: 15; display: grid; gap: 10px; }
+.hello h2 { font-size: 21px; font-weight: 700; padding-right: 34px; }
+.hello p { color: var(--ink-2); font-size: 15px; }
+.hello .buttons { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; padding: 4px 0 2px; }
+.hello .buttons button { padding: 10px 17px; border-radius: 11px; background: var(--fill-2); font-weight: 600; }
+.hello .buttons button.primary { background: var(--blue); }
+.hello .buttons button:disabled { opacity: 0.6; }
+.hello > .tool { position: absolute; right: 12px; top: 12px; font-size: 20px; }
+a.link { color: #64a8ff; font-weight: 600; }
+a.button { padding: 7px 13px; border-radius: 9px; background: var(--fill-2); font-weight: 600; color: var(--ink); text-decoration: none; }
+a.wide { display: block; text-decoration: none; color: #fff; }

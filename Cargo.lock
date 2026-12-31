@@ -1987,6 +1987,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ntl-web"
+version = "3.0.1"
+dependencies = [
+ "ntl-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

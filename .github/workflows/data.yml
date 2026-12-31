@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write
+  actions: write # to refresh the browser version as well
 
 concurrency:
   group: data
@@ -76,3 +77,9 @@ jobs:
           git add data
           git commit -m "Map data for game version ${version}" > /dev/null
           git push --force origin feed:data-feed
+      - name: Bring the browser version up to date
+        if: steps.diff.outputs.main == 'true' || steps.diff.outputs.feed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run web.yml --repo "$GITHUB_REPOSITORY" --ref main

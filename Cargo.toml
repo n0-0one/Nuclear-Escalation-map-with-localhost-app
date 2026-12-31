@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/engine", "desktop"]
+members = ["crates/engine", "crates/web", "desktop"]
+# the web page's engine is only built for web pages
+default-members = ["crates/engine", "desktop"]
 
 [workspace.package]
 version = "3.0.1"
@@ -17,4 +19,7 @@ strip = true
 
 # The part that thinks is small, so it may be fast.
 [profile.release.package.ntl-engine]
+opt-level = 3
+
+[profile.release.package.ntl-web]
 opt-level = 3

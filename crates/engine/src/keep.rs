@@ -39,8 +39,17 @@ fn round(seconds: f64) -> Option<f64> {
     seconds.is_finite().then(|| (seconds * 10.0).round() / 10.0)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Inside a web page only the page knows the time; it sets this before it asks for anything.
+#[cfg(target_arch = "wasm32")]
+pub static UNIX_NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(target_arch = "wasm32")]
+fn unix_now() -> u64 {
+    UNIX_NOW.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Kept {

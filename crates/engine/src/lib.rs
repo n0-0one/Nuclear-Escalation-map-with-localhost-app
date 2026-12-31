@@ -5,9 +5,10 @@
 //! `serve` shows the app in a browser tab and, when the user switches that on,
 //! on phones in the same local network.
 
-#[cfg(feature = "link")]
+#[cfg(any(feature = "link", feature = "report"))]
 pub mod blackbox;
 pub mod colours;
+pub mod console;
 pub mod convoy;
 pub mod engine;
 pub mod feed;
@@ -23,7 +24,7 @@ pub mod ledger;
 pub mod link;
 pub mod lite;
 pub mod pack;
-#[cfg(feature = "serve")]
+#[cfg(feature = "report")]
 pub mod report;
 pub mod roads;
 #[cfg(feature = "serve")]

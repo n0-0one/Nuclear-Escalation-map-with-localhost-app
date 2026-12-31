@@ -6,7 +6,7 @@
 
 import { useEffect, useRef } from "preact/hooks";
 import { effect, signal } from "@preact/signals";
-import { packJson } from "../transport";
+import { isWeb, packJson } from "../transport";
 import { convoysShown, core, crowds, enemyTeam, eraIndex, focusOn, focusRequest, guide, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, level, prefs, selected, setPref, siteName, siteShown, siteStates, snapshot, variant, viewVariant } from "../store";
 import { buildingIcon, iconBitmap, iconVersion, loadIcons, SITE_ICON } from "./icons";
 import type { Level, RoadLines, Site, V2 } from "../types";
@@ -1103,6 +1103,15 @@ export function MapView({ onCursor }: { onCursor?: (world: V2 | null) => void })
             pictureRef.current!.replaceChildren();
           }
           const attempt = losses;
+          if (isWeb && !picture && l.image_small) {
+            // over the internet the big picture takes a while: the small one is there at once
+            loadPicture({ ...l, image: l.image_small }).then((quick) => {
+              if (!quick || picture || loadingPicture !== wanted) return;
+              picture = quick;
+              pictureRef.current!.replaceChildren(...quick.copies);
+              invalidate(true);
+            }).catch(() => {});
+          }
           loadPicture(l, picture)
             .then((loaded) => {
               if (!loaded || loadingPicture !== wanted || losses !== attempt) return;

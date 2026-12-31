@@ -1,13 +1,19 @@
 // Talks to the engine. Inside the desktop app this goes through Tauri; in a
-// browser it goes through the page the app serves (remote.ts).
+// browser tab it goes through the page the app serves (remote.ts); and the
+// version without a download has the engine in the page itself (web/).
 
 import * as remote from "./remote";
+import * as web from "./web/host";
 import type { Snapshot } from "./types";
 
 const tauri = (window as any).__TAURI_INTERNALS__ as { invoke: (cmd: string, args?: unknown) => Promise<any> } | undefined;
 export const isDesktop = !!tauri;
+declare const __WEB__: boolean;
+/** The version without a download, on a website. */
+export const isWeb = __WEB__;
 
 const packBase = (() => {
+  if (isWeb) return "./pack/";
   if (!tauri) return "/pack/";
   // Custom protocols look different on Windows (WebView2) and elsewhere.
   return navigator.userAgent.includes("Windows") ? "http://pack.localhost/" : "pack://localhost/";
@@ -22,7 +28,8 @@ export async function packJson<T>(path: string): Promise<T> {
 }
 
 export async function command<T = unknown>(cmd: string, args: unknown = {}): Promise<T> {
-  return tauri ? tauri.invoke("engine", { cmd, args }) : remote.command<T>(cmd, args);
+  if (tauri) return tauri.invoke("engine", { cmd, args });
+  return isWeb ? web.command<T>(cmd, args) : remote.command<T>(cmd, args);
 }
 
 /** Desktop-only actions (window handling, updates). Resolves to null in a browser. */
@@ -46,5 +53,5 @@ export function subscribe(onSnapshot: (snapshot: Snapshot) => void): () => void 
       unlisten?.();
     };
   }
-  return remote.follow("live", (body) => onSnapshot(body.snapshot));
+  return isWeb ? web.startWeb(onSnapshot) : remote.follow("live", (body) => onSnapshot(body.snapshot));
 }

@@ -2,8 +2,7 @@
 //! out of a problem report. Every line is one page of the game with its time;
 //! lines of the same moment belong to one poll.
 
-use crate::link::frame_of;
-use crate::telemetry::Frame;
+use crate::telemetry::{frame_of, Frame};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
