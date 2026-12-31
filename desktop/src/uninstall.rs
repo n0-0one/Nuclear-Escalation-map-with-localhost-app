@@ -137,7 +137,12 @@ pub fn plan(places: &Places) -> Vec<Item> {
         }
     };
     match &places.linux {
-        Some(Copy::AppImage(file)) => add("The program and its map data", file, None),
+        Some(Copy::AppImage(file)) => {
+            add("The program and its map data", file, None);
+            for copy in linux::unpacked_copies() {
+                add("The same, unpacked to run on this system", &copy, None);
+            }
+        }
         // the package manager knows its files; the password is asked for
         Some(Copy::Package) => add("The installed package (the system asks for your password)", Path::new("/usr/lib/Nuclear Thunder Live"), None),
         Some(Copy::Loose) => {}
@@ -194,7 +199,9 @@ pub fn run(places: &Places) -> Result<(), String> {
         for folder in &folders {
             let _ = std::fs::remove_dir_all(folder);
         }
-        linux::remove_again_later(&folders);
+        // this program may be running out of one of them
+        let unpacked = linux::unpacked_copies();
+        linux::remove_again_later(&folders.into_iter().chain(&unpacked).collect::<Vec<_>>());
         return Ok(());
     }
     // First what can fail: it waits for the app to close, so nothing is lost if it does.

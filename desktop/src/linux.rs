@@ -196,6 +196,36 @@ pub fn replace_image(file: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Where a system cannot open an AppImage directly, it unpacks itself into the
+/// temporary folder (almost 300 MB) and stays there. All such copies of this app.
+pub fn unpacked_copies() -> Vec<PathBuf> {
+    copies_in(&std::env::temp_dir())
+}
+
+fn copies_in(folder: &Path) -> Vec<PathBuf> {
+    let ours = |dir: &std::fs::DirEntry| {
+        let named = dir.file_name().to_string_lossy().starts_with("appimage_extracted_");
+        // (what a link leads to is none of our business)
+        named && dir.file_type().is_ok_and(|t| t.is_dir()) && dir.path().join("usr/bin").join(PACKAGE).is_file()
+    };
+    std::fs::read_dir(folder).map(|all| all.flatten().filter(ours).map(|dir| dir.path()).collect()).unwrap_or_default()
+}
+
+/// Whether a program is running out of this folder.
+fn in_use(folder: &Path) -> bool {
+    let Ok(all) = std::fs::read_dir("/proc") else { return true };
+    all.flatten().any(|process| std::fs::read_link(process.path().join("exe")).is_ok_and(|exe| exe.starts_with(folder)))
+}
+
+/// Takes away the unpacked copies of versions before.
+pub fn remove_old_copies() {
+    for copy in unpacked_copies() {
+        if !in_use(&copy) {
+            let _ = std::fs::remove_dir_all(copy);
+        }
+    }
+}
+
 /// Starts a program that outlives this one.
 pub fn start(program: &Path) -> Result<(), String> {
     let mut command = std::process::Command::new(program);
@@ -263,6 +293,20 @@ mod tests {
         assert_eq!(switches(0, false, false), []);
         assert_eq!(switches(0, true, true), [("GDK_BACKEND", "x11"), ("WEBKIT_DISABLE_DMABUF_RENDERER", "1")]);
         assert!(switches(3, false, true).len() == 4);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn finds_unpacked_copies_of_this_app_only() {
+        let tmp = std::env::temp_dir().join(format!("ntl-unpacked-{}", std::process::id()));
+        for (folder, program) in [("appimage_extracted_a", PACKAGE), ("appimage_extracted_b", "another-app"), ("something", PACKAGE)] {
+            std::fs::create_dir_all(tmp.join(folder).join("usr/bin")).unwrap();
+            std::fs::write(tmp.join(folder).join("usr/bin").join(program), "").unwrap();
+        }
+        assert_eq!(copies_in(&tmp), [tmp.join("appimage_extracted_a")]);
+        assert!(!in_use(&tmp.join("appimage_extracted_a")));
+        assert!(in_use(std::env::current_exe().unwrap().parent().unwrap()), "this test runs from there");
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]

@@ -70,9 +70,14 @@ else
   check "installs it ($(tail -1 "$HERE/update.txt"))" 'grep -q "The new version is starting" "$HERE/update.txt"'
   check "it is $NEWEST now" '[ "$("$OLD" --version 2>/dev/null | tail -1)" = "$NEWEST" ]'
   [ "$OLD" = "$APP" ] || check "the file has been replaced" '[ "$BEFORE" != "$(sha256sum <"$OLD")" ]'
-  for _ in $(seq 30); do sleep 1; pgrep -x nuclear-thunder >/dev/null && break; done
-  check "it started by itself" 'pgrep -x nuclear-thunder >/dev/null'
-  pkill -x nuclear-thunder
+  # started by the old one, which is gone by now: it has to stand on its own feet
+  for _ in $(seq 30); do sleep 1; curl -sf -m 2 http://127.0.0.1:8112/api/hello >/dev/null && break; done
+  sleep 4
+  check "it started by itself and works" 'curl -sf -m 2 http://127.0.0.1:8112/api/hello | grep -q "\"$NEWEST\""'
+  pkill -x nuclear-thunder; sleep 1
+  "$APP" --report "after the update" >/dev/null 2>&1
+  copies=$(ls -d /tmp/appimage_extracted_*/usr/bin/nuclear-thunder-live 2>/dev/null | wc -l)
+  check "older unpacked copies are gone ($copies left)" '[ "$copies" -le 1 ]'
 fi
 echo "  files it made: $(cd "$HOME" && find . -mindepth 1 -maxdepth 4 | grep -i nuclear | sort | tr '\n' ' ')"
 [ $failed = 0 ] || { echo "--- output"; tail -20 "$HERE/out.txt" "$HERE/report.txt" "$HERE/tab.txt" "$HERE/update.txt" "$DATA/app.log" 2>/dev/null; }

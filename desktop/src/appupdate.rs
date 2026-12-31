@@ -305,6 +305,7 @@ pub fn cleanup_previous(data_root: &Path) {
         let _ = std::fs::remove_file(attempt_file(data_root)); // it worked
     }
     if cfg!(target_os = "linux") {
+        linux::remove_old_copies();
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -410,12 +411,14 @@ pub fn install(data_root: &Path, progress: &dyn Fn(u8)) -> Result<String, String
                 linux::start(&image)?;
             }
             linux::Copy::Package => {
+                // asked for now: once the package is replaced, the system calls this program "(deleted)"
+                let program = std::env::current_exe().map_err(|e| e.to_string())?;
                 let path = download_dir().join(PACKAGE);
                 let bytes = file(PACKAGE)?;
                 std::fs::create_dir_all(download_dir()).and_then(|()| std::fs::write(&path, bytes)).map_err(|e| format!("The package could not be saved ({e})."))?;
                 linux::install_package(&path)?;
                 let _ = std::fs::write(attempt_file(data_root), version);
-                linux::start(&std::env::current_exe().map_err(|e| e.to_string())?)?;
+                linux::start(&program)?;
             }
             linux::Copy::Loose => return Err("This copy was not installed from a release, so it cannot update itself.".into()),
         }
