@@ -219,7 +219,7 @@ jobs:
   # Every part uses the finished downloads on a fresh Windows, the way a person would.
   try:
     # The two server editions are built like Windows 11 and Windows 10.
-    name: ${{ matrix.system == 'windows-2022' && 'Windows 10' || 'Windows 11' }}, ${{ matrix.part }}
+    name: ${{ matrix.system == 'windows-2022' && 'Windows 10' || 'Windows 11' }}, ${{ matrix.part }} ${{ matrix.round }}
     runs-on: ${{ matrix.system }}
     needs: build
     timeout-minutes: 20
@@ -233,6 +233,27 @@ jobs:
             part: installed copy
           - system: windows-2022
             part: portable copy
+          - system: windows-2022
+            part: portable copy
+            round: 2
+          - system: windows-2022
+            part: portable copy
+            round: 3
+          - system: windows-2022
+            part: portable copy
+            round: 4
+          - system: windows-2022
+            part: portable copy
+            round: 5
+          - system: windows-2022
+            part: portable copy
+            round: 6
+          - system: windows-2022
+            part: installed copy
+            round: 2
+          - system: windows-2022
+            part: installed copy
+            round: 3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -266,7 +287,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-screenshots ${{ matrix.system }} ${{ matrix.part }}
+          name: windows-screenshots ${{ matrix.system }} ${{ matrix.part }} ${{ matrix.round }}
           path: out/screenshots
           if-no-files-found: ignore
 
