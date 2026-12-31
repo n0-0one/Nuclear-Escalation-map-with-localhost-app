@@ -17,7 +17,7 @@
    {
     "title": "Linux and the browser",
     "items": [
-     "A Linux version: one file that runs on any distribution and updates itself, and a package for Ubuntu, Debian and Mint. When a graphics driver does not get along with the window, the next start takes a safer way by itself.",
+     "A Linux version: one file for every distribution from 2022 or newer that updates itself, and a package for Ubuntu, Debian and Mint. When a graphics driver does not get along with the window, the next start takes a safer way by itself.",
      "A version in the browser with nothing to install. Open it on the PC that runs the game and click Connect.",
      "The app can also open itself in a tab of your browser, for example on a second screen."
     ]

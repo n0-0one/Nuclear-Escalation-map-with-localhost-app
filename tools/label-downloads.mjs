@@ -6,7 +6,7 @@
 const LABELS = {
   "Nuclear-Thunder-Live-Setup.exe": "Windows 10 and 11 · Installer (recommended)",
   "Nuclear-Thunder-Live-Portable.zip": "Windows 10 and 11 · Portable, nothing is installed (ZIP)",
-  "Nuclear-Thunder-Live-Linux.AppImage": "Linux · Any distribution, one file (AppImage)",
+  "Nuclear-Thunder-Live-Linux.AppImage": "Linux · One file for all distributions from 2022 on (AppImage)",
   "Nuclear-Thunder-Live-Linux.deb": "Linux · Ubuntu, Debian and Mint (deb package)",
   "SHA256SUMS.txt": "Checksums of all files (SHA-256)",
 };
