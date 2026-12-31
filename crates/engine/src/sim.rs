@@ -10,11 +10,22 @@ use crate::telemetry::{self, Frame};
 use serde_json::json;
 use std::sync::Arc;
 
-const ALLY: &str = "#174DFF";
-const ENEMY: &str = "#fa0C00";
+/// The game's own colours for friends and enemies.
+pub const ALLY: [u8; 3] = [23, 77, 255];
+pub const ENEMY: [u8; 3] = [250, 12, 0];
+/// How the simulated player is called in the kill feed.
+pub const PILOT: &str = "=NTL= Maverick";
 const DETECT_LINGER_S: f64 = 10.0;
 /// Buildings are listed as units from this slot number on (see `World`).
 const BUILDING_SLOT: u16 = crate::world::BUILDING_SLOT;
+
+/// The player's attack in the making: the mark is moved onto the target, then
+/// the weapon is on its way while the mark already sits on the next one.
+struct Strike {
+    target: usize,
+    since: f64,
+    release_at: f64,
+}
 
 /// Whether the game draws depot buildings on the map. Which one the real game
 /// does is not documented, so the engine has to cope with all three.
@@ -51,6 +62,8 @@ pub struct SimUnit {
     pub id: String,
     pub alive: bool,
     pub died_at: f64,
+    /// It was on the player's map when it was destroyed.
+    pub died_in_sight: bool,
     restore_s: Option<f64>,
     detected_until: f64,
     /// This stretch of being in sensor range: since when, how long until it
@@ -64,6 +77,15 @@ pub struct SimUnit {
     radar: bool,
     /// Ships: patrol route, distance along it and speed (m/s).
     pub route: Option<(Path, f64, f64)>,
+}
+
+impl SimUnit {
+    fn die(&mut self, now: f64) {
+        self.alive = false;
+        self.died_at = now;
+        self.died_in_sight = self.detected_until > now;
+        self.detected_until = f64::NEG_INFINITY;
+    }
 }
 
 pub struct SimConvoy {
@@ -161,6 +183,25 @@ pub struct Sim {
     pub site_owner: Vec<u8>,
     /// An aircraft name per side, for the kill feed.
     killers: [String; 2],
+    /// The player attacks one target after another with stand-off weapons.
+    pub own_attacks: bool,
+    strike: Option<Strike>,
+    /// The player's weapons in the air: target and when they arrive.
+    in_flight: Vec<(usize, f64)>,
+    /// Other people attack the way people do: one of them drops several weapons on
+    /// one place. Otherwise every kill is a single unit anywhere on the map.
+    pub raids: bool,
+    /// Weapons of those attacks in the air: target, when they arrive, whose.
+    raiding: Vec<(usize, f64, String)>,
+    /// Share of kills made by ground units; those lines name no aircraft.
+    pub ai_killers: f64,
+    /// Seconds between aircraft reported as shot down by air defence (0 = never).
+    pub shot_down_every: f64,
+    next_shot_down: f64,
+    /// Colours of friends and enemies, as set in the player's game.
+    pub colours: [[u8; 3]; 2],
+    /// Icons in the exact middle of the map that stand for nothing.
+    pub placeholders: usize,
 }
 
 impl Sim {
@@ -216,6 +257,7 @@ impl Sim {
                     id: placement.u.clone(),
                     alive: true,
                     died_at: 0.0,
+                    died_in_sight: false,
                     restore_s: restore_s.filter(|s| *s > 0.0),
                     detected_until: f64::NEG_INFINITY,
                     look: (f64::NEG_INFINITY, 0.0, f64::NEG_INFINITY),
@@ -238,6 +280,7 @@ impl Sim {
                     id: placement.u.clone(),
                     alive: true,
                     died_at: 0.0,
+                    died_in_sight: false,
                     restore_s: Some(pack.core.template_restore.depot_repair_seconds)
                         .filter(|s| *s > 0.0),
                     detected_until: f64::NEG_INFINITY,
@@ -389,6 +432,16 @@ impl Sim {
             building_icon: "Structure",
             site_owner,
             killers,
+            own_attacks: false,
+            strike: None,
+            in_flight: Vec::new(),
+            raids: false,
+            raiding: Vec::new(),
+            ai_killers: 0.0,
+            shot_down_every: 0.0,
+            next_shot_down: 45.0,
+            colours: [ALLY, ENEMY],
+            placeholders: 0,
             rng,
             pack,
         }
@@ -397,13 +450,19 @@ impl Sim {
     /// The player marks the nearest standing SAM unit on the game's map and
     /// corrects the mark a few times until it sits on the target.
     fn point_of_interest(&self, var: &crate::pack::Variant, player: V2) -> Option<V2> {
-        let target = self
-            .units
-            .iter()
-            .filter(|u| u.team != self.my_team && u.alive && !u.building && var.sites[u.site as usize].cat.ends_with("_sam"))
-            .min_by(|a, b| a.pos.dist(player).total_cmp(&b.pos.dist(player)))?;
+        let (target, since) = match (&self.strike, self.own_attacks) {
+            (Some(strike), true) => (&self.units[strike.target], (self.t - strike.since) / 4.0),
+            (None, true) => return None,
+            _ => (
+                self.units
+                    .iter()
+                    .filter(|u| u.team != self.my_team && u.alive && !u.building && var.sites[u.site as usize].cat.ends_with("_sam"))
+                    .min_by(|a, b| a.pos.dist(player).total_cmp(&b.pos.dist(player)))?,
+                self.t / 9.0 % 5.0,
+            ),
+        };
         const TRIES: [(f64, f64); 5] = [(-170.0, 95.0), (60.0, 80.0), (35.0, -20.0), (-6.0, 4.0), (-6.0, 4.0)];
-        let (dx, dz) = TRIES[(self.t / 9.0) as usize % TRIES.len()];
+        let (dx, dz) = TRIES[(since as usize).min(TRIES.len() - 1)];
         let shift = V2(0.87, 0.5).scale(self.position_error_m);
         Some(target.pos.add(V2(dx, dz)).add(shift))
     }
@@ -433,8 +492,96 @@ impl Sim {
         self.pack.core.name_of(id).to_string()
     }
 
+    /// The player's aircraft as the kill feed writes it.
+    fn own_plane(&self) -> String {
+        let name = self.pack.core.vehicles.get(&self.vehicle).map(|v| v.3.clone()).unwrap_or_default();
+        if name.is_empty() { self.killers[self.my_team as usize - 1].clone() } else { name }
+    }
+
+    /// The player's own attacks: aim, release, and on to the next target.
+    fn attack(&mut self) {
+        let now = self.t;
+        let landed: Vec<usize> = self.in_flight.iter().filter(|(_, at)| *at <= now).map(|(i, _)| *i).collect();
+        self.in_flight.retain(|(_, at)| *at > now);
+        for index in landed {
+            if self.units[index].alive && self.rng.next() < 0.8 {
+                let name = self.unit_name(&self.units[index].id.clone());
+                self.units[index].die(now);
+                let plane = self.own_plane();
+                self.say(format!("{PILOT} ({plane}) destroyed {name}"));
+            }
+        }
+        if self.strike.as_ref().is_some_and(|s| now >= s.release_at) {
+            let strike = self.strike.take().unwrap();
+            let flight = self.rng.range(20.0, 110.0);
+            self.in_flight.push((strike.target, now + flight));
+        }
+        if self.strike.is_none() {
+            let var = &self.pack.levels[self.level].variants[self.variant];
+            let here = self.player().0;
+            let mut targets: Vec<(f64, usize)> = self
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(i, u)| u.alive && u.team != self.my_team && u.route.is_none() && !self.in_flight.iter().any(|(t, _)| t == i))
+                .filter(|(_, u)| u.building || var.sites[u.site as usize].is_air_defence())
+                .map(|(i, u)| (u.pos.dist(here), i))
+                .collect();
+            targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+            targets.truncate(12);
+            if !targets.is_empty() {
+                let target = targets[self.rng.pick(targets.len())].1;
+                let release_at = now + self.rng.range(20.0, 34.0);
+                self.strike = Some(Strike { target, since: now, release_at });
+            }
+        }
+    }
+
+    /// Somebody drops one to four weapons on one place.
+    fn raid(&mut self) {
+        let now = self.t;
+        let victim_team = if self.rng.next() < 0.8 { 3 - self.my_team } else { self.my_team };
+        let visible = self.rng.next() < self.visible_kill_bias;
+        let pool: Vec<usize> = (0..self.units.len())
+            .filter(|&i| {
+                let u = &self.units[i];
+                u.alive && u.team == victim_team && (victim_team == self.my_team || !visible || u.detected_until > now)
+            })
+            .collect();
+        if pool.is_empty() {
+            return;
+        }
+        let first = pool[self.rng.pick(pool.len())];
+        let place = self.units[first].pos;
+        let mut near: Vec<usize> = (0..self.units.len()).filter(|&i| self.units[i].alive && self.units[i].team == victim_team && self.units[i].pos.dist(place) < 1200.0).collect();
+        let (who, tag) = (if victim_team == self.my_team { "Raider" } else { "Hunter" }, self.rng.pick(24));
+        let plane = if victim_team != self.my_team && tag % 5 == 0 { self.own_plane() } else { self.killers[(3 - victim_team) as usize - 1].clone() };
+        let mut at = now;
+        for _ in 0..1 + self.rng.pick(4) {
+            if near.is_empty() {
+                break;
+            }
+            let target = near.swap_remove(self.rng.pick(near.len()));
+            at += self.rng.range(0.3, 7.0);
+            if self.rng.next() < 0.8 {
+                self.raiding.push((target, at, format!("{who}_{tag} ({plane})")));
+            }
+        }
+    }
+
     /// Writes the kill-feed line for a destroyed unit of `victim_team`.
     fn announce(&mut self, victim_team: u8, name: &str) {
+        if self.ai_killers > 0.0 && self.rng.next() < self.ai_killers {
+            let shooters: Vec<usize> = (0..self.units.len())
+                .filter(|&i| self.units[i].alive && !self.units[i].building && self.units[i].team != victim_team)
+                .collect();
+            if !shooters.is_empty() {
+                let by = shooters[self.rng.pick(shooters.len())];
+                let by = self.unit_name(&self.units[by].id.clone());
+                self.say(format!("{by} destroyed {name}"));
+                return;
+            }
+        }
         let who = if victim_team == self.my_team { "Raider" } else { "Hunter" };
         let plane = self.killers[(3 - victim_team) as usize - 1].clone();
         let tag = self.rng.pick(90);
@@ -592,6 +739,24 @@ impl Sim {
             }
         }
 
+        if self.own_attacks {
+            self.attack();
+        }
+        if self.shot_down_every > 0.0 && self.t >= self.next_shot_down {
+            self.next_shot_down = self.t + self.shot_down_every * self.rng.range(0.5, 1.5);
+            let level = &self.pack.levels[self.level].variants[self.variant];
+            let guns: Vec<usize> = (0..self.units.len())
+                .filter(|&i| self.units[i].alive && level.sites[self.units[i].site as usize].is_air_defence())
+                .collect();
+            if !guns.is_empty() {
+                let by = guns[self.rng.pick(guns.len())];
+                let (team, name) = (self.units[by].team, self.unit_name(&self.units[by].id.clone()));
+                let plane = self.killers[2 - team as usize].clone();
+                let tag = self.rng.pick(90);
+                self.say(format!("{name} shot down Falcon_{tag} ({plane})"));
+            }
+        }
+
         // now and then a nuclear strike: everything around the target at once
         if self.nuke_every > 0.0 && self.t >= self.next_nuke {
             self.next_nuke = self.t + self.nuke_every;
@@ -607,15 +772,33 @@ impl Sim {
                 let hit: Vec<usize> = (0..self.units.len())
                     .filter(|&i| self.units[i].alive && self.units[i].team == enemy && self.units[i].pos.dist(at) < 900.0)
                     .collect();
+                // one player drops it, so every line carries the same name
+                let who = format!("Hunter_{} ({})", 100 + self.t as usize % 20, self.killers[self.my_team as usize - 1]);
                 for index in hit {
-                    self.destroy_unit(index);
+                    self.units[index].die(now);
+                    let name = self.unit_name(&self.units[index].id.clone());
+                    self.say(format!("{who} destroyed {name}"));
                 }
+            }
+        }
+
+        let landed: Vec<(usize, f64, String)> = self.raiding.iter().filter(|r| r.1 <= now).cloned().collect();
+        self.raiding.retain(|r| r.1 > now);
+        for (index, _, who) in landed {
+            if self.units[index].alive {
+                let name = self.unit_name(&self.units[index].id.clone());
+                self.units[index].die(now);
+                self.say(format!("{who} destroyed {name}"));
             }
         }
 
         // kills
         if self.t >= self.next_kill {
             self.next_kill = self.t + self.rng.range(self.kill_every.0, self.kill_every.1);
+            if self.raids && (self.ai_killers <= 0.0 || self.rng.next() >= self.ai_killers) {
+                self.raid();
+                return;
+            }
             let roll = self.rng.next();
             let victim_team = if roll < 0.8 {
                 3 - self.my_team
@@ -645,9 +828,7 @@ impl Sim {
                 .collect();
             if !pool.is_empty() {
                 let index = pool[self.rng.pick(pool.len())];
-                self.units[index].alive = false;
-                self.units[index].died_at = now;
-                self.units[index].detected_until = f64::NEG_INFINITY;
+                self.units[index].die(now);
                 let name = self.unit_name(&self.units[index].id.clone());
                 self.announce(victim_team, &name);
             }
@@ -674,11 +855,8 @@ impl Sim {
     /// Destroys one unit and writes the kill-feed line, as the game does.
     pub fn destroy_unit(&mut self, index: usize) {
         let now = self.t;
-        let unit = &mut self.units[index];
-        unit.alive = false;
-        unit.died_at = now;
-        unit.detected_until = f64::NEG_INFINITY;
-        let team = unit.team;
+        self.units[index].die(now);
+        let team = self.units[index].team;
         let name = self.unit_name(&self.units[index].id.clone());
         self.announce(team, &name);
     }
@@ -701,14 +879,12 @@ impl Sim {
         let lvl = &self.pack.levels[self.level];
         let var = &lvl.variants[self.variant];
         let frame = crate::geo::MapFrame::from_bounds(lvl.bounds);
-        let colour = |team: u8| if team == self.my_team { ALLY } else { ENEMY };
-        let rgb = |team: u8| {
-            if team == self.my_team {
-                json!([23, 77, 255])
-            } else {
-                json!([250, 12, 0])
-            }
+        let paint = |team: u8| self.colours[usize::from(team != self.my_team)];
+        let colour = |team: u8| {
+            let [r, g, b] = paint(team);
+            format!("#{r:02x}{g:02x}{b:02x}")
         };
+        let rgb = |team: u8| json!(paint(team));
         match route {
             "/map_info.json" => Some(
                 json!({
@@ -734,7 +910,7 @@ impl Sim {
                     for runway in &site.rw {
                         let (sx, sy) = frame.to_norm(V2(runway[0], runway[1]));
                         let (ex, ey) = frame.to_norm(V2(runway[2], runway[3]));
-                        let (c, c3) = if self.neutral_airfields { ("#c8c8c8", json!([200, 200, 200])) } else { (colour(owner), rgb(owner)) };
+                        let (c, c3) = if self.neutral_airfields { ("#c8c8c8".into(), json!([200, 200, 200])) } else { (colour(owner), rgb(owner)) };
                         objects.push(json!({"type":"airfield","color":c,"color[]":c3,"blink":0,"icon":"none","icon_bg":"none","sx":sx,"sy":sy,"ex":ex,"ey":ey}));
                     }
                 }
@@ -790,6 +966,9 @@ impl Sim {
                         let (x, y) = frame.to_norm(site.p);
                         objects.push(json!({"type":"aiming_point","color":"#ffd200","color[]":[255,210,0],"blink":0,"icon":"none","icon_bg":"none","x":x,"y":y}));
                     }
+                }
+                for _ in 0..self.placeholders {
+                    objects.push(json!({"type":"ground_model","color":colour(3 - self.my_team),"color[]":rgb(3 - self.my_team),"blink":0,"icon":"SAM","icon_bg":"none","x":0.5,"y":0.5}));
                 }
                 let (x, y) = frame.to_norm(player);
                 objects.push(json!({"type":"aircraft","color":"#faC81E","color[]":[250,200,30],"blink":0,"icon":"Player","icon_bg":"none","x":x,"y":y,"dx":heading.0,"dy":-heading.1}));

@@ -529,9 +529,9 @@ fn unplaced_kills_list_the_right_suspects() {
     run(&mut sim, &mut engine, 900.0, |_, _| {});
     let snapshot = engine.snapshot();
     let world = engine.world().expect("battle identified");
-    let suspects = world.suspects(1e12);
+    let suspects = world.suspects(sim.t + 1000.0);
     let listed: std::collections::HashSet<u32> =
-        suspects.iter().flat_map(|s| s.2.iter().copied()).collect();
+        suspects.iter().flat_map(|s| s.2.iter().map(|who| who.0)).collect();
     let (mut covered, mut missed) = (0, 0);
     for (index, unit) in world.units.iter().enumerate() {
         let truth = sim

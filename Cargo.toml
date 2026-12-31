@@ -14,3 +14,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The part that thinks is small, so it may be fast.
+[profile.release.package.ntl-engine]
+opt-level = 3

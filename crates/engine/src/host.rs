@@ -3,6 +3,7 @@
 //! development server are both thin wrappers around this.
 
 use crate::engine::{Engine, Settings};
+use crate::keep::Kept;
 use crate::link::Link;
 use crate::pack::Pack;
 use crate::sim::Sim;
@@ -64,6 +65,32 @@ struct Inner {
     record_dir: Option<PathBuf>,
     recorder: Option<Recorder>,
     game_base: Option<String>,
+    /// When the battle was last written down.
+    kept_at: f64,
+}
+
+impl Inner {
+    /// Where the current battle is kept in case the app is closed.
+    fn battle_path(&self) -> Option<PathBuf> {
+        self.settings_path.as_ref().map(|path| path.with_file_name("battle.json"))
+    }
+
+    fn keep_battle(&self) {
+        let kept = if self.demo.is_none() { self.engine.keepsake() } else { None };
+        if let (Some(kept), Some(path)) = (kept, self.battle_path()) {
+            let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+            let _ = kept.write(&path);
+        }
+    }
+
+    fn save_settings(&self) {
+        if let Some(path) = &self.settings_path {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(path, serde_json::to_vec_pretty(self.engine.settings()).unwrap_or_default());
+        }
+    }
 }
 
 /// The engine's snapshot plus what only the host knows.
@@ -111,6 +138,7 @@ impl Host {
                     engine.set_settings(settings);
                 }
             }
+            engine.expect(Kept::read(&path.with_file_name("battle.json")));
         }
         let link = game_base.as_deref().map_or_else(Link::new, Link::with_base);
         let latest = Arc::new(serde_json::to_string(&engine.snapshot()).unwrap_or_default());
@@ -123,6 +151,7 @@ impl Host {
                 record_dir,
                 recorder: None,
                 game_base,
+                kept_at: 0.0,
             })),
             link: Arc::new(Mutex::new(link)),
             stop: Arc::new(AtomicBool::new(false)),
@@ -184,7 +213,17 @@ impl Host {
                         }
                     },
                 };
+                let colours = inner.engine.settings().learned_colours;
                 inner.engine.ingest(&frame, now);
+                if inner.demo.is_none() {
+                    if inner.engine.settings().learned_colours != colours {
+                        inner.save_settings();
+                    }
+                    if now - inner.kept_at >= 10.0 {
+                        inner.kept_at = now;
+                        inner.keep_battle();
+                    }
+                }
                 let snapshot = inner.engine.snapshot();
                 let text = serde_json::to_string(&Published {
                     snapshot: &snapshot,
@@ -220,6 +259,7 @@ impl Host {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.inner.lock().unwrap().keep_battle();
     }
 
     pub fn snapshot_json(&self) -> Arc<String> {
@@ -247,15 +287,7 @@ impl Host {
             "set_settings" => {
                 let settings: Settings = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 inner.engine.set_settings(settings);
-                if let Some(path) = &inner.settings_path {
-                    if let Some(parent) = path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let _ = std::fs::write(
-                        path,
-                        serde_json::to_vec_pretty(inner.engine.settings()).unwrap_or_default(),
-                    );
-                }
+                inner.save_settings();
                 Ok(json!(inner.engine.settings()))
             }
             "mark" => {
@@ -278,6 +310,9 @@ impl Host {
             }
             "reset_battle" => {
                 inner.engine.reset_battle();
+                if let Some(path) = inner.battle_path() {
+                    let _ = std::fs::remove_file(path);
+                }
                 Ok(Value::Null)
             }
             "demo_start" => {
@@ -302,6 +337,7 @@ impl Host {
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(7, |d| d.as_secs());
+                inner.keep_battle();
                 inner.engine.reset_battle();
                 inner.demo = Some(Demo {
                     sim: Sim::new(pack, level, variant, era, team, seed),
@@ -323,6 +359,8 @@ impl Host {
             "demo_stop" => {
                 if inner.demo.take().is_some() {
                     inner.engine.reset_battle();
+                    let kept = inner.battle_path().and_then(|path| Kept::read(&path));
+                    inner.engine.expect(kept);
                     let fresh = inner
                         .game_base
                         .as_deref()

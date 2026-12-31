@@ -48,26 +48,16 @@ impl MapObj {
     }
 }
 
-/// Works out who an icon belongs to from its colour.
-///
-/// The game paints enemies red and friends blue (squad mates green) unless
-/// the player changed the colours; `swapped` covers the common inverted setup.
-pub fn affiliation(obj: &MapObj, swapped: bool) -> Aff {
-    if obj.is_player() {
-        return Aff::Player;
-    }
-    let [r, g, b] = obj.rgb.map(i32::from);
-    let aff = if r > 150 && r > g + 60 && r > b + 60 {
+/// Whose colour this is unless the player has changed the colours: the game
+/// paints enemies red and friends blue (squad mates green).
+pub fn usual_side(rgb: [u8; 3]) -> Aff {
+    let [r, g, b] = rgb.map(i32::from);
+    if r > 150 && r > g + 60 && r > b + 60 {
         Aff::Enemy
     } else if (b > 120 && b > r + 40) || (g > 120 && g > r + 50) {
         Aff::Ally
     } else {
         Aff::Unknown
-    };
-    match (aff, swapped) {
-        (Aff::Enemy, true) => Aff::Ally,
-        (Aff::Ally, true) => Aff::Enemy,
-        (other, _) => other,
     }
 }
 
@@ -321,10 +311,9 @@ mod tests {
         let objects = parse_map_obj(text).unwrap();
         assert_eq!(objects.len(), 4);
         assert_eq!(objects[0].kind, Kind::Airfield);
-        assert_eq!(affiliation(&objects[0], false), Aff::Ally);
-        assert_eq!(affiliation(&objects[1], false), Aff::Enemy);
-        assert_eq!(affiliation(&objects[1], true), Aff::Ally);
-        assert_eq!(affiliation(&objects[2], false), Aff::Player);
+        assert_eq!(usual_side(objects[0].rgb), Aff::Ally);
+        assert_eq!(usual_side(objects[1].rgb), Aff::Enemy);
+        assert!(objects[2].is_player());
         assert_eq!(objects[3].kind, Kind::Other);
     }
 

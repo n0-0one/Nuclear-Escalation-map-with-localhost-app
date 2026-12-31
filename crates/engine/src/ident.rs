@@ -5,6 +5,9 @@
 //! Several independent clues are combined, so that no single one failing
 //! leaves the app without an answer:
 //!
+//! * Colours: which one is the player's side. Every way to read them is tried;
+//!   the player's side is on the map completely, the enemy only in part, and the
+//!   airfield the player stands on is a friendly one.
 //! * Map: runway positions.
 //! * Friendly half: the colour of airfields, which half the friendly and
 //!   enemy ground icons sit in (works even if positions are a bit off), and
@@ -19,9 +22,10 @@
 //! The friendly half plus the team give the layout: in the swapped mission
 //! team 1 sits where team 2 normally does.
 
+use crate::colours::{ColourChoice, Palette};
 use crate::geo::{Grid, MapFrame, V2};
 use crate::pack::Pack;
-use crate::telemetry::Aff;
+use crate::telemetry::{Aff, MapObj};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -51,6 +55,7 @@ pub struct Manual {
     pub variant: Option<String>,
     pub team: Option<u8>,
     pub era: Option<String>,
+    pub colours: ColourChoice,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -107,6 +112,10 @@ pub struct Diagnostics {
     pub nation: String,
     pub nation_team: Option<u8>,
     pub used_coarse: bool,
+    /// Colours of the player's side and of the enemy, and how far ahead of the
+    /// other way to read them this one is.
+    pub colours: (String, String),
+    pub colours_margin: f64,
 }
 
 /// Pre-indexed placements of one level, built once per pack.
@@ -128,13 +137,28 @@ fn nearest(points: &[V2], p: V2) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// What one way to read the colours leads to.
+struct Judgement {
+    identity: Identity,
+    diagnostics: Diagnostics,
+    /// How well everything fits together.
+    strength: f64,
+}
+
 pub struct Identifier {
     index: Vec<LevelIndex>,
-    airfields: Vec<(V2, Aff)>,
-    cells: HashMap<(i32, i32), (V2, Aff, u16)>,
+    pub palette: Palette,
+    airfields: Vec<(V2, u8)>,
+    cells: HashMap<(i32, i32), (V2, u8, u16)>,
+    /// How often the player has been standing on an airfield of each colour.
+    stood: Vec<u32>,
     hud_units: HashMap<String, u32>,
     first_player: Option<V2>,
     dirty: bool,
+    /// Times in a row that new evidence was left for later.
+    postponed: u8,
+    /// The colours are read another way than before.
+    pub recoloured: bool,
     pub identity: Identity,
     pub diagnostics: Diagnostics,
 }
@@ -187,11 +211,15 @@ impl Identifier {
             .collect();
         Identifier {
             index,
+            palette: Palette::default(),
             airfields: Vec::new(),
             cells: HashMap::new(),
+            stood: Vec::new(),
             hud_units: HashMap::new(),
             first_player: None,
             dirty: true,
+            postponed: 0,
+            recoloured: false,
             identity: Identity::default(),
             diagnostics: Diagnostics::default(),
         }
@@ -200,6 +228,7 @@ impl Identifier {
     pub fn reset(&mut self) {
         self.airfields.clear();
         self.cells.clear();
+        self.stood.clear();
         self.hud_units.clear();
         self.first_player = None;
         self.dirty = true;
@@ -216,7 +245,7 @@ impl Identifier {
                 .all(|p| runways.iter().any(|(q, _)| q.dist(*p) < RUNWAY_MATCH_M))
     }
 
-    pub fn see_airfields(&mut self, airfields: Vec<(V2, Aff)>) {
+    pub fn see_airfields(&mut self, airfields: Vec<(V2, u8)>) {
         if airfields.len() != self.airfields.len()
             || airfields
                 .iter()
@@ -228,7 +257,12 @@ impl Identifier {
         }
     }
 
-    pub fn see_ground(&mut self, position: V2, aff: Aff) {
+    /// Whose icon this is, as the colours are read at the moment.
+    pub fn side(&mut self, obj: &MapObj) -> Aff {
+        self.palette.side(obj)
+    }
+
+    pub fn see_ground(&mut self, position: V2, colour: u8) {
         if self.cells.len() >= 6000 {
             return;
         }
@@ -236,19 +270,32 @@ impl Identifier {
             (position.0 / CELL_M).floor() as i32,
             (position.1 / CELL_M).floor() as i32,
         );
-        let cell = self.cells.entry(key).or_insert((position, aff, 0));
-        cell.1 = aff;
+        let cell = self.cells.entry(key).or_insert((position, colour, 0));
+        cell.1 = colour;
         cell.2 = cell.2.saturating_add(1);
         if cell.2 == STATIC_HITS {
             self.dirty = true;
         }
     }
 
-    /// Where the player is; only the first position of a battle is kept.
-    pub fn see_player(&mut self, position: V2) {
+    /// Where the player is; only the first position of a battle is kept, and on
+    /// which airfields the aircraft has been standing.
+    pub fn see_player(&mut self, position: V2, standing: bool) {
         if self.first_player.is_none() {
             self.first_player = Some(position);
             self.dirty = true;
+        }
+        if !standing {
+            return;
+        }
+        let near = self.airfields.iter().filter(|(p, _)| p.dist(position) < 1500.0).min_by(|a, b| a.0.dist(position).total_cmp(&b.0.dist(position)));
+        if let Some((_, colour)) = near {
+            let colour = *colour as usize;
+            if self.stood.len() <= colour {
+                self.stood.resize(colour + 1, 0);
+            }
+            self.stood[colour] += 1;
+            self.dirty |= self.stood[colour] == u32::from(STATIC_HITS);
         }
     }
 
@@ -268,13 +315,15 @@ impl Identifier {
         eras: usize,
         radius: f64,
         penalise_missing: bool,
+        sides: &[Aff],
     ) -> (Vec<[Vec<u32>; 2]>, u32) {
         let mut score = vec![[vec![0u32; eras], vec![0u32; eras]]; variants];
         let mut matched = 0u32;
-        for (position, aff, hits) in self.cells.values() {
+        for (position, colour, hits) in self.cells.values() {
             if *hits < STATIC_HITS {
                 continue;
             }
+            let aff = sides[*colour as usize];
             // era masks of matching placements per (variant, unit team)
             let mut found = vec![[0u32; 2]; variants];
             index.grid.each_near(*position, radius, |i, _| {
@@ -308,8 +357,8 @@ impl Identifier {
         // expects friendly units where none has ever been seen loses points.
         let mut seen = Grid::new(100.0);
         let mut friendly_seen = 0usize;
-        for (position, aff, hits) in self.cells.values() {
-            if *hits >= STATIC_HITS && matches!(aff, Aff::Ally | Aff::Player) {
+        for (position, colour, hits) in self.cells.values() {
+            if *hits >= STATIC_HITS && matches!(sides[*colour as usize], Aff::Ally | Aff::Player) {
                 seen.insert(*position);
                 friendly_seen += 1;
             }
@@ -331,6 +380,24 @@ impl Identifier {
         (score, matched)
     }
 
+    /// Share of the units a side should have standing that are on the map in its colour.
+    fn completeness(&self, index: &LevelIndex, sides: &[Aff], variant: usize, team: u8, era: usize) -> f64 {
+        let mut seen = Grid::new(100.0);
+        for (position, colour, hits) in self.cells.values() {
+            if *hits >= STATIC_HITS && matches!(sides[*colour as usize], Aff::Ally | Aff::Player) {
+                seen.insert(*position);
+            }
+        }
+        let (mut all, mut there) = (0u32, 0u32);
+        for (i, &(vi, owner, mask)) in index.meta.iter().enumerate() {
+            if vi as usize == variant && owner == team && mask >> era & 1 == 1 {
+                all += 1;
+                there += u32::from(seen.nearest(index.grid.point(i as u32), COARSE_MATCH_M).is_some());
+            }
+        }
+        f64::from(there) / f64::from(all.max(1))
+    }
+
     /// Re-evaluates when new evidence arrived. Returns true if the identity
     /// (not just its confidence) changed. `vehicle` is the player's vehicle
     /// as (economic rank, country).
@@ -344,21 +411,90 @@ impl Identifier {
         if !self.dirty {
             return false;
         }
+        // Everything is clear: a few more units on the map can wait for each other.
+        let clear = |c: Confidence| matches!(c, Confidence::Confirmed | Confidence::Manual);
+        let known = &self.identity;
+        if clear(known.level_conf) && clear(known.side_conf) && clear(known.era_conf) && self.postponed < 12 {
+            self.postponed += 1;
+            return false;
+        }
+        self.postponed = 0;
         self.dirty = false;
+        let (mut fixed, mut fields) = (vec![0u32; 16], vec![0u32; 16]);
+        for (_, colour, _) in self.cells.values().filter(|c| c.2 >= STATIC_HITS) {
+            fixed[*colour as usize & 15] += 1;
+        }
+        for (_, colour) in &self.airfields {
+            fields[*colour as usize & 15] += 1;
+        }
+        let stood: u32 = self.stood.iter().sum();
+        let mut judged: Vec<(f64, Vec<Aff>, Judgement)> = self
+            .palette
+            .readings(manual.colours, &fixed, &fields)
+            .into_iter()
+            .map(|reading| {
+                let judgement = self.judge(pack, frame, vehicle, manual, &reading.sides);
+                let mut strength = reading.prior + judgement.strength;
+                if stood >= u32::from(STATIC_HITS) {
+                    let home = |(i, n): (usize, &u32)| if reading.sides.get(i) == Some(&Aff::Ally) { *n } else { 0 };
+                    let home: u32 = self.stood.iter().enumerate().map(home).sum();
+                    strength += 60.0 * f64::from(home) / f64::from(stood);
+                }
+                // changing one's mind takes a reason
+                let same = (0..reading.sides.len()).all(|i| self.palette.side_of(i as u8) == reading.sides[i]);
+                strength += match (same, self.palette.proven) {
+                    (true, true) => 45.0,
+                    (true, false) => 12.0,
+                    _ => 0.0,
+                };
+                (strength, reading.sides, judgement)
+            })
+            .collect();
+        judged.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let margin = judged.get(1).map_or(f64::INFINITY, |second| judged[0].0 - second.0);
+        let (_, sides, mut judgement) = judged.swap_remove(0);
+        self.recoloured |= (0..sides.len()).any(|i| self.palette.side_of(i as u8) != sides[i]);
+        if self.recoloured {
+            self.palette.proven = false;
+        }
+        self.palette.proven |= margin.is_finite() && margin >= 60.0 && fixed.iter().sum::<u32>() >= 30;
+        self.palette.settle(sides);
+        let weight: Vec<u32> = fixed.iter().zip(&fields).map(|(a, b)| a * 100 + b).collect();
+        let name = |side| self.palette.name(side, &weight).unwrap_or("").to_string();
+        judgement.diagnostics.colours = (name(Aff::Ally), name(Aff::Enemy));
+        judgement.diagnostics.colours_margin = if margin.is_finite() { margin.round() } else { 0.0 };
+        if self.palette.unusual() && judgement.identity.level.is_some() {
+            let (own, other) = judgement.diagnostics.colours.clone();
+            judgement.identity.why.push(match (own.as_str(), other.as_str()) {
+                ("", other) => format!("Colours: {other} is the enemy in your game."),
+                (own, "") => format!("Colours: {own} is your side in your game."),
+                (own, other) => format!("Colours: your side is {own} and the enemy {other} in your game."),
+            });
+        }
+        if margin < 15.0 && matches!(judgement.identity.side_conf, Confidence::Likely | Confidence::Confirmed) {
+            judgement.identity.side_conf = Confidence::Guess;
+        }
+        self.diagnostics = judgement.diagnostics;
+        self.commit(judgement.identity)
+    }
+
+    /// Works out the battle for one way to read the colours.
+    fn judge(&self, pack: &Pack, frame: Option<MapFrame>, vehicle: Option<(i32, &str)>, manual: &Manual, sides: &[Aff]) -> Judgement {
+        let done = |identity: Identity, diagnostics: Diagnostics, strength: f64| Judgement { identity, diagnostics, strength };
         let mut next = Identity::default();
         let mut diag = Diagnostics::default();
         let eras = &pack.core.eras;
         let vehicle_rank = vehicle.map(|v| v.0);
-        for (_, aff) in &self.airfields {
-            match aff {
+        for (_, colour) in &self.airfields {
+            match sides[*colour as usize] {
                 Aff::Ally | Aff::Player => diag.airfields_friendly += 1,
                 Aff::Enemy => diag.airfields_enemy += 1,
                 Aff::Unknown => diag.airfields_other += 1,
             }
         }
-        for (_, aff, hits) in self.cells.values() {
+        for (_, colour, hits) in self.cells.values() {
             if *hits >= STATIC_HITS {
-                match aff {
+                match sides[*colour as usize] {
                     Aff::Ally | Aff::Player => diag.fixed_friendly += 1,
                     Aff::Enemy => diag.fixed_enemy += 1,
                     Aff::Unknown => diag.fixed_other += 1,
@@ -428,15 +564,15 @@ impl Identifier {
             diag.runways_matched = hits;
         }
         let Some(li) = next.level else {
-            self.diagnostics = diag;
-            return self.commit(next);
+            return done(next, diag, 0.0);
         };
         let level = &pack.levels[li];
         let index = &self.index[li];
 
         // ---- which half of the map is friendly
         let (mut at_a, mut at_b) = (0u32, 0u32);
-        for (p, aff) in &self.airfields {
+        for (p, colour) in &self.airfields {
+            let aff = sides[*colour as usize];
             let Some((_, team)) = index
                 .runways
                 .iter()
@@ -453,10 +589,11 @@ impl Identifier {
         // Ground icons: friendly ones stand among their own sites. This only
         // needs "nearer to one half's sites than the other's", so it survives
         // positions being off by hundreds of metres.
-        for (position, aff, hits) in self.cells.values() {
+        for (position, colour, hits) in self.cells.values() {
             if *hits < STATIC_HITS {
                 continue;
             }
+            let aff = sides[*colour as usize];
             let (da, db) = (
                 nearest(&index.half_a, *position),
                 nearest(&index.half_b, *position),
@@ -504,9 +641,9 @@ impl Identifier {
 
         // ---- ground-unit fingerprint
         let variants = level.variants.len();
-        let (exact, matched_exact) = self.fingerprint(index, variants, eras.len(), MATCH_M, true);
+        let (exact, matched_exact) = self.fingerprint(index, variants, eras.len(), MATCH_M, true, sides);
         let (coarse, matched_coarse) =
-            self.fingerprint(index, variants, eras.len(), COARSE_MATCH_M, false);
+            self.fingerprint(index, variants, eras.len(), COARSE_MATCH_M, false, sides);
         diag.matched_exact = matched_exact;
         diag.matched_coarse = matched_coarse;
         let fixed = diag.fixed_friendly + diag.fixed_enemy + diag.fixed_other;
@@ -578,8 +715,7 @@ impl Identifier {
             }
         }
         if ranked.is_empty() {
-            self.diagnostics = diag;
-            return self.commit(next);
+            return done(next, diag, 0.0);
         }
         ranked.sort_by(|a, b| b.0.cmp(&a.0));
         let best = ranked[0];
@@ -707,8 +843,12 @@ impl Identifier {
                 _ => "BR bracket: not enough units seen yet.".into(),
             });
         }
-        self.diagnostics = diag;
-        self.commit(next)
+        // for comparing one way to read the colours with the other
+        let mut strength = f64::from(best.1) + if nation_agrees { 30.0 } else { 0.0 };
+        if fixed >= 30 {
+            strength += 150.0 * self.completeness(index, sides, best.2, best.3, next.era.unwrap_or(best.4));
+        }
+        done(next, diag, strength)
     }
 
     fn commit(&mut self, next: Identity) -> bool {
@@ -723,7 +863,9 @@ impl Identifier {
         changed
     }
 
+    /// The vehicle, the map or the user's choice has changed: look again at once.
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.postponed = u8::MAX;
     }
 }

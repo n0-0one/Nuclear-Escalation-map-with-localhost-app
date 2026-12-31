@@ -170,6 +170,37 @@ fn nothing_leaks_into_the_next_battle() {
     }
 }
 
+/// Closing the app (an update, a crash) and starting it again a minute later.
+#[test]
+fn restarting_the_app_in_a_battle_loses_nothing() {
+    let restart = |table: &mut Table| {
+        let kept = serde_json::to_string(&table.engine.keepsake().expect("a battle to keep")).unwrap();
+        table.engine = Engine::new(table.pack.clone());
+        table.engine.expect(Some(serde_json::from_str(&kept).unwrap()));
+        table.now = 3.0; // a new clock
+        table.read = 0;
+    };
+    let (mut table, gone, marked) = ten_minutes_in();
+    restart(&mut table);
+    table.play(5.0, |_| {});
+    let (after, wrong, by_hand) = table.calls();
+    println!("{gone} known before the restart, {after} five seconds after it, {wrong} wrong");
+    assert!(after * 20 >= gone * 19 && by_hand == marked, "{gone} -> {after}, by hand {marked} -> {by_hand}");
+    assert!(wrong * 20 <= after, "{wrong} of {after} wrong");
+    table.play(60.0, |_| {});
+    assert!(table.calls().0 >= gone, "and it goes on from there");
+
+    // the same file next to another battle
+    restart(&mut table);
+    table.next_battle(77);
+    for limit in [3.0, 60.0] {
+        table.play(limit, |_| {});
+        let (gone, wrong, by_hand) = table.calls();
+        assert_eq!(by_hand, 0, "marks belong to one battle");
+        assert!(wrong <= 1 + gone / 10, "{limit} s in: {wrong} of {gone} wrong");
+    }
+}
+
 /// The app is started in the middle of a battle: the feed still has what happened before.
 #[test]
 fn reads_what_the_feed_says_about_the_time_before() {
@@ -238,7 +269,7 @@ fn finds_the_map_from_its_runways() {
 /// Lines as the game writes them, invisible marks included.
 #[test]
 fn reads_kills_from_every_kind_of_client() {
-    use ntl_engine::{telemetry::parse_hudmsg, world::parse_kill};
+    use ntl_engine::{telemetry::parse_hudmsg, feed::parse_kill};
     let pack = pack();
     for (line, unit) in [
         ("Nick\u{a0}(F-15E) destroyed Gepard 1A2", "germ_flakpz_1a2_gepard"),

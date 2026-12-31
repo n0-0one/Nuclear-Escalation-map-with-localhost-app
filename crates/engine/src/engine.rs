@@ -1,13 +1,17 @@
 //! The engine: takes what the game reports, keeps the picture of the battle,
 //! and hands the interface a snapshot to draw.
 
+use crate::colours::ColourChoice;
 use crate::convoy::{Contact, ConvoyState, Convoys, RouteKind};
 use crate::geo::{Grid, MapFrame, V2};
 use crate::ident::{Confidence, Identifier, Manual};
 use crate::pack::{Pack, Site};
 use crate::roads::RoadGraph;
-use crate::telemetry::{affiliation, Aff, Flight, Frame, Kind, MapInfo, MapObj, Vehicle};
-use crate::world::{killer_team, parse_kill, KillOutcome, Proof, Status, World};
+use crate::telemetry::{Aff, Flight, Frame, Kind, MapInfo, MapObj, Vehicle};
+use crate::feed::{Pilot, Reader};
+use crate::keep::Kept;
+use crate::ledger::Kill;
+use crate::world::{KillOutcome, Proof, Status, World};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -15,8 +19,10 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// The player uses inverted friend/foe colours in the game.
-    pub colors_swapped: bool,
+    /// Which colours the game shows the two sides in; normally worked out by itself.
+    pub colours: ColourChoice,
+    /// Colours of the player's own choice, learned in an earlier battle.
+    pub learned_colours: Option<[[u8; 3]; 2]>,
     /// Radius used to judge "many enemies in one place".
     pub strike_radius_m: f64,
     /// Fewest enemy units inside the radius worth pointing out.
@@ -32,7 +38,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            colors_swapped: false,
+            colours: ColourChoice::Auto,
+            learned_colours: None,
             strike_radius_m: 1000.0,
             strike_min_units: 6,
             alert_lead_s: 120.0,
@@ -51,6 +58,7 @@ impl Settings {
             variant: self.manual_variant.clone(),
             team: self.manual_team,
             era: self.manual_era.clone(),
+            colours: self.colours,
         }
     }
     fn sanitize(&mut self) {
@@ -217,8 +225,8 @@ pub struct SuspectView {
     pub ago_s: f64,
     /// How many units it can still be.
     pub count: usize,
-    /// Those units as [site, slot]; left empty when there are too many to be useful.
-    pub units: Vec<(u16, u16)>,
+    /// Those units as [site, slot, chance in percent]; left empty when there are too many to be useful.
+    pub units: Vec<(u16, u16, u8)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -295,8 +303,7 @@ struct Aside {
 
 /// A ground kill the feed has reported in this battle.
 struct Reported {
-    ids: Vec<String>,
-    victim_team: Option<u8>,
+    kill: Kill,
     /// Battle clock of the line. Lines from the past arrive all at once, so their
     /// moment is only known when the newest of them has set the clock.
     time: Option<f64>,
@@ -304,10 +311,22 @@ struct Reported {
 }
 
 impl Reported {
-    fn at(&self, clock_offset: Option<f64>) -> f64 {
-        self.time.zip(clock_offset).map_or(self.read_at, |(t, offset)| (t + offset).min(self.read_at))
+    fn kill(&self, clock_offset: Option<f64>) -> Kill {
+        let at = self.time.zip(clock_offset).map_or(self.read_at, |(t, offset)| (t + offset).min(self.read_at));
+        Kill { at, ..self.kill.clone() }
     }
 }
+
+/// Where the player's mark rested, from when until when.
+struct Mark {
+    p: V2,
+    from: f64,
+    until: f64,
+}
+/// The mark has moved on when it is farther away than this.
+const MARK_M: f64 = 40.0;
+/// Weapons take up to this long to reach what the mark was on.
+const MARK_S: f64 = 240.0;
 
 struct Other {
     p: V2,
@@ -327,6 +346,9 @@ pub struct Engine {
     world: Option<World>,
     convoys: Convoys,
     convoy_team: HashMap<String, u8>,
+    reader: Reader,
+    pilot: Pilot,
+    marks: VecDeque<Mark>,
     now: f64,
     reachable: bool,
     /// When the game last answered, and when it last showed a battle.
@@ -334,6 +356,10 @@ pub struct Engine {
     battle_seen_at: f64,
     map_info: Option<MapInfo>,
     aside: Option<Aside>,
+    /// The battle the app was following when it was closed, and whether the feed
+    /// has shown that it is still the same one.
+    kept: Option<Kept>,
+    kept_proven: bool,
     /// Every ground kill of this battle so far, to start from when the battle is
     /// recognised late or recognised better.
     kills: Vec<Reported>,
@@ -355,6 +381,8 @@ pub struct Engine {
     clock_offset: Option<f64>,
     last_hud_time: f64,
     last_hud_id: i64,
+    /// The newest line that carried the battle's clock.
+    last_line: (i64, f64, String),
     mission_status: String,
     log: VecDeque<LogEntry>,
     seq: u64,
@@ -423,6 +451,9 @@ impl Engine {
         let mut convoy_team = HashMap::new();
         walk(&pack.core.convoys, 0, &mut convoy_team);
         Engine {
+            reader: Reader::new(&pack),
+            pilot: Pilot::default(),
+            marks: VecDeque::new(),
             ident: Identifier::new(&pack),
             pack,
             settings: Settings::default(),
@@ -452,6 +483,9 @@ impl Engine {
             clock_offset: None,
             last_hud_time: f64::NEG_INFINITY,
             last_hud_id: 0,
+            last_line: (0, 0.0, String::new()),
+            kept: None,
+            kept_proven: false,
             mission_status: String::new(),
             log: VecDeque::new(),
             seq: 0,
@@ -464,6 +498,10 @@ impl Engine {
 
     pub fn set_settings(&mut self, mut settings: Settings) {
         settings.sanitize();
+        match settings.learned_colours {
+            Some(colours) => self.ident.palette.remember(colours),
+            None => settings.learned_colours = self.settings.learned_colours,
+        }
         let radius_changed = (settings.strike_radius_m - self.settings.strike_radius_m).abs() > 1.0;
         self.settings = settings;
         self.ident.mark_dirty();
@@ -475,8 +513,48 @@ impl Engine {
         self.seq += 1;
     }
 
+    /// The battle the app was following when it was closed. It is taken up again
+    /// if the game still shows the same one.
+    pub fn expect(&mut self, kept: Option<Kept>) {
+        self.kept = kept;
+        self.kept_proven = false;
+    }
+
+    /// What to keep in case the app is closed now.
+    pub fn keepsake(&self) -> Option<Kept> {
+        let (Some(world), Some(offset)) = (&self.world, self.clock_offset) else { return None };
+        let going_on = self.now - self.battle_seen_at < 5.0 && self.last_line.0 > 0 && !self.unproven;
+        going_on.then(|| Kept::take(&self.pack, world, self.last_line.clone(), self.now, offset))
+    }
+
+    fn take_up_kept(&mut self) {
+        if !self.kept_proven {
+            return;
+        }
+        let (Some(kept), Some(world)) = (&self.kept, &self.world) else { return };
+        if !kept.fits(&self.pack, world) {
+            return;
+        }
+        if let Some(clock) = kept.clock_now() {
+            let offset = self.now - clock;
+            let offset = self.clock_offset.map_or(offset, |old| old.min(offset));
+            self.clock_offset = Some(offset);
+            let mut world = World::build(&self.pack, world.level, world.variant, world.era, world.my_team);
+            for kill in &self.kills {
+                world.recall(kill.kill(self.clock_offset));
+            }
+            kept.give_back(&mut world, self.now, offset);
+            world.trust();
+            self.world = Some(world);
+            self.unproven = false;
+            self.push_log("info", "Still the same battle: what was known is back.".into(), None);
+        }
+        self.kept = None;
+    }
+
     /// Forgets everything about the current battle.
     pub fn reset_battle(&mut self) {
+        self.expect(None);
         self.aside = None;
         self.last_hud_id = 0;
         self.start_afresh();
@@ -496,6 +574,7 @@ impl Engine {
         }
         self.start_afresh();
         if known {
+            self.expect(None);
             self.push_log("info", "New battle detected.".into(), None);
         }
     }
@@ -517,7 +596,7 @@ impl Engine {
             if let Some(world) = &mut self.world {
                 world.resume();
                 for kill in &self.kills {
-                    world.kill_feed(&kill.ids, kill.victim_team, kill.at(self.clock_offset), &self.pack.core);
+                    world.report(kill.kill(self.clock_offset), self.now, &self.pack.core);
                 }
             }
             self.push_log("info", "Still the same battle: what was known is back.".into(), None);
@@ -529,9 +608,12 @@ impl Engine {
         self.world = None;
         self.kills.clear();
         self.unproven = false;
+        self.pilot = Pilot::default();
+        self.marks.clear();
         self.convoys = Convoys::new();
         self.clock_offset = None;
         self.last_hud_time = f64::NEG_INFINITY;
+        self.last_line = (0, 0.0, String::new());
         self.player = None;
         self.others.clear();
         self.seen_types.clear();
@@ -622,12 +704,13 @@ impl Engine {
             max: V2(info.max[0], info.max[1]),
         });
         let vehicle = self.vehicle_info();
-        let changed = self.ident.evaluate(
+        self.ident.evaluate(
             &self.pack,
             frame,
             vehicle.as_ref().map(|v| (v.0, v.1.as_str())),
             &self.settings.manual(),
         );
+        let recoloured = std::mem::take(&mut self.ident.recoloured);
         let identity = &self.ident.identity;
         let wanted = match (
             identity.level,
@@ -642,10 +725,7 @@ impl Engine {
             .world
             .as_ref()
             .map(|w| (w.level, w.variant, w.era, w.my_team));
-        if wanted == current && !changed {
-            return;
-        }
-        if wanted == current {
+        if wanted == current && !recoloured {
             return;
         }
         match wanted {
@@ -653,7 +733,7 @@ impl Engine {
                 let same_layout = current.is_some_and(|c| (c.0, c.1) == (level, variant));
                 let mut world = World::build(&self.pack, level, variant, era, team);
                 for kill in &self.kills {
-                    world.recall(&kill.ids, kill.victim_team, kill.at(self.clock_offset));
+                    world.recall(kill.kill(self.clock_offset));
                 }
                 match self.world.take() {
                     // only its bracket or side was corrected
@@ -786,12 +866,15 @@ impl Engine {
                 }
                 if time < self.last_hud_time - 60.0 {
                     let had = self.world.is_some();
+                    self.expect(None);
                     self.start_afresh();
                     if had {
                         self.push_log("info", "New battle detected.".into(), None);
                     }
                 }
                 self.last_hud_time = time;
+                self.kept_proven |= self.kept.as_ref().is_some_and(|k| (k.line.0, k.line.1, k.line.2.as_str()) == (line.id, time, line.text.as_str()));
+                self.last_line = (line.id, time, line.text.clone());
                 let offset = now - time;
                 self.clock_offset = Some(self.clock_offset.map_or(offset, |old| old.min(offset)));
             }
@@ -802,14 +885,28 @@ impl Engine {
             while self.feed_samples.len() > 8 {
                 self.feed_samples.pop_front();
             }
-            let Some(ids) = parse_kill(&line.text, &self.pack) else {
+            let Some(read) = self.reader.read(&line.text, &self.pack) else {
                 continue;
             };
             self.feed_kills += 1;
+            let ids = read.victims;
             self.ident.see_kill(&ids);
-            let victim_team = killer_team(&line.text, &self.pack).map(|t| 3 - t);
-            if self.kills.len() < 600 {
-                self.kills.push(Reported { ids: ids.clone(), victim_team, time: line.time, read_at: now });
+            let at = line.time.zip(self.clock_offset).map_or(now, |(t, offset)| (t + offset).min(now));
+            let aims: Vec<V2> = self
+                .marks
+                .iter()
+                .filter(|m| m.until - m.from >= 1.0 && m.from < at - 3.0 && m.until > at - MARK_S)
+                .map(|m| m.p)
+                .collect();
+            let kill = Kill { ids: ids.clone(), team: read.by.team.map(|t| 3 - t), at, by: read.by.name.clone(), aims, ..Kill::default() };
+            if let Some(world) = &self.world {
+                let on_mark = (!kill.aims.is_empty()).then(|| {
+                    world.units.iter().any(|u| u.team != world.my_team && ids.contains(&u.id) && kill.aims.iter().any(|p| p.dist(u.pos) < 45.0))
+                });
+                self.pilot.saw(&read.by, at, on_mark);
+            }
+            if self.kills.len() < 900 {
+                self.kills.push(Reported { kill: kill.clone(), time: line.time, read_at: now });
             }
             let Some(world) = &mut self.world else {
                 continue;
@@ -817,8 +914,11 @@ impl Engine {
             if std::mem::take(&mut self.unproven) {
                 world.trust(); // the clock went on from those kills: they are this battle's
             }
+            if !kill.by.is_empty() {
+                world.own_names.insert(kill.by.clone(), self.pilot.chance(&kill.by));
+            }
             let my_team = world.my_team;
-            match world.kill_feed(&ids, victim_team, now, &self.pack.core) {
+            match world.report(kill, now, &self.pack.core) {
                 KillOutcome::Located(site, name) => {
                     let s =
                         &self.pack.levels[world.level].variants[world.variant].sites[site as usize];
@@ -862,11 +962,43 @@ impl Engine {
             }
         }
 
+        self.take_up_kept();
+
+        if let (Some(vehicle), true) = (&self.vehicle, self.player.is_some()) {
+            self.pilot.flies(Reader::plane_of(&self.pack, &vehicle.id), now);
+        }
         let mut contacts: Vec<Contact> = Vec::new();
         let fresh = objects.is_some();
         if let Some(objects) = objects {
             if let Some(map) = self.frame() {
-                let swapped = self.settings.colors_swapped;
+                // First what tells which battle this is and which colour is whose ...
+                let mut airfields = Vec::new();
+                let mut player = None;
+                for obj in objects {
+                    let p = map.to_world(obj.x, obj.y);
+                    match obj.kind {
+                        Kind::Airfield => airfields.push((p.lerp(map.to_world(obj.ex, obj.ey), 0.5), self.ident.palette.number(obj.rgb))),
+                        _ if obj.is_player() && mark_kind(obj) != "poi" => player = Some(p),
+                        // buildings look the same in every BR bracket: no clue
+                        Kind::Ground if !is_structure_icon(&obj.icon) && !self.building_icons.contains(&obj.icon) => {
+                            let colour = self.ident.palette.number(obj.rgb);
+                            self.ident.see_ground(p, colour);
+                        }
+                        _ => {}
+                    }
+                }
+                self.ident.see_airfields(airfields);
+                if let Some(p) = player {
+                    let slow = self.flight.ias_kmh.is_some_and(|v| v < 90.0);
+                    self.ident.see_player(p, slow);
+                }
+                self.reidentify();
+                self.take_up_kept();
+                if self.ident.palette.proven {
+                    self.settings.learned_colours = self.ident.palette.learned();
+                }
+
+                // ... then what is where.
                 let mut airfields = Vec::new();
                 let mut zones: Vec<(V2, Aff)> = Vec::new();
                 self.player = None;
@@ -885,7 +1017,7 @@ impl Engine {
                             obj.rgb[0], obj.rgb[1], obj.rgb[2]
                         ))
                         .or_insert(0) += 1;
-                    let aff = affiliation(obj, swapped);
+                    let aff = self.ident.side(obj);
                     let p = map.to_world(obj.x, obj.y);
                     let dir = V2(obj.dx, -obj.dy).unit();
                     match obj.kind {
@@ -894,10 +1026,6 @@ impl Engine {
                             airfields.push((p.lerp(end, 0.5), aff));
                         }
                         Kind::Ground => {
-                            // Buildings look the same in every BR bracket: no clue.
-                            if !is_structure_icon(&obj.icon) && !self.building_icons.contains(&obj.icon) {
-                                self.ident.see_ground(p, aff);
-                            }
                             ground.push((p, aff, obj.icon.as_str(), obj.blink));
                         }
                         Kind::Aircraft if aff == Aff::Player => self.player = Some((p, dir)),
@@ -938,12 +1066,21 @@ impl Engine {
                 };
                 self.seen_types = tally(types);
                 self.seen_colours = tally(colours);
-                if let Some((p, _)) = self.player {
-                    self.ident.see_player(p);
+                let shift = self.world.as_ref().map_or(V2(0.0, 0.0), |w| w.offset);
+                for mark in self.others.iter().filter(|o| matches!(o.kind, "poi" | "aim")).map(|o| o.p.sub(shift)) {
+                    match self.marks.iter_mut().rev().take(12).find(|m| m.p.dist(mark) < MARK_M && now - m.until < 3.0) {
+                        Some(known) => {
+                            // the last corrections count most
+                            known.p = known.p.lerp(mark, 0.3);
+                            known.until = now;
+                        }
+                        None => self.marks.push_back(Mark { p: mark, from: now, until: now }),
+                    }
                 }
-                let runways = airfields.clone();
-                self.ident.see_airfields(airfields);
-                self.reidentify();
+                while self.marks.front().is_some_and(|m| now - m.until > 2.0 * MARK_S) || self.marks.len() > 300 {
+                    self.marks.pop_front();
+                }
+                let runways = airfields;
                 let my_team = self.world.as_ref().map(|w| w.my_team);
                 let battle_t = self.battle_t();
                 if let Some(world) = &mut self.world {
@@ -963,22 +1100,22 @@ impl Engine {
                 // Fixed units never move: an icon that moved since the last poll
                 // (a column passing a depot) is traffic, not a fixed unit.
                 let dt = now - self.prev_ground.0;
+                let mut before = Grid::new(60.0);
+                if (0.05..3.0).contains(&dt) {
+                    for p in &self.prev_ground.1 {
+                        before.insert(*p);
+                    }
+                }
                 let moving: Vec<bool> = icons
                     .iter()
-                    .map(|(p, _)| {
-                        if !(0.05..3.0).contains(&dt) {
-                            return false;
-                        }
-                        let d = self.prev_ground.1.iter().map(|q| q.dist(*p)).fold(f64::INFINITY, f64::min);
-                        d > 1.0 && d < 60.0 && d / dt > 2.5
-                    })
+                    .map(|(p, _)| before.nearest(*p, 60.0).is_some_and(|(_, d)| d > 1.0 && d / dt > 2.5))
                     .collect();
                 self.prev_ground = (now, icons.iter().map(|(p, _)| *p).collect());
                 // Fixed units first, then ships, and what is left is moving traffic.
                 let still: Vec<usize> = (0..icons.len()).filter(|&i| !moving[i]).collect();
                 let still_icons: Vec<(V2, Option<u8>)> = still.iter().map(|&i| icons[i]).collect();
                 let mut fixed = vec![None; icons.len()];
-                if let Some(w) = &self.world {
+                if let (Some(w), true) = (&self.world, self.seq % 8 == 0 || self.building_icons.is_empty()) {
                     for name in w.building_names(still.iter().map(|&i| (ground[i].0, ground[i].2))) {
                         self.building_icons.insert(name);
                     }
@@ -1109,17 +1246,26 @@ impl Engine {
             }
             if let Some(world) = &mut self.world {
                 let my_team = world.my_team;
+                // vehicles that also drive in columns: the known ones, and some nobody has seen
+                for team in 1..=2u8 {
+                    let driving: u32 = self.convoys.list.iter().filter(|c| c.team == team && c.state != ConvoyState::Scheduled).map(|c| c.n).sum();
+                    for (id, _) in self.convoy_team.iter().filter(|(_, t)| **t == team) {
+                        *world.on_road.entry(id.clone()).or_default() = 2.0 + f64::from(driving) / 6.0;
+                    }
+                }
                 let changed = world.settle(now);
                 let mut lines = Vec::new();
                 for index in changed {
                     let unit = &world.units[index as usize];
-                    if unit.proof != Proof::Likely || unit.team == my_team {
+                    if unit.team == my_team || (unit.proof != Proof::Likely && unit.kill.is_none()) {
                         continue;
                     }
                     let s = &self.pack.levels[world.level].variants[world.variant].sites
                         [unit.site as usize];
                     let name = self.pack.core.name_of(&unit.id);
-                    let how = if unit.destroyed_at.is_some() {
+                    let how = if unit.kill.is_some() {
+                        "is the one the kill feed meant."
+                    } else if unit.destroyed_at.is_some() {
                         "left the map - probably destroyed."
                     } else {
                         "is missing - probably destroyed earlier."
@@ -1278,7 +1424,7 @@ impl Engine {
             let units = if count <= 8 {
                 units
                     .iter()
-                    .map(|&i| (world.units[i as usize].site, world.units[i as usize].slot))
+                    .map(|&(i, chance)| (world.units[i as usize].site, world.units[i as usize].slot, (chance * 100.0).round() as u8))
                     .collect()
             } else {
                 Vec::new()

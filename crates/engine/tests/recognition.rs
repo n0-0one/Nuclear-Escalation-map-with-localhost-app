@@ -87,11 +87,12 @@ fn battle(pack: &Arc<Pack>, level: usize, seed: u64, join_at: f64, play: f64, mo
         } else {
             usize::from(real.team != team)
         };
-        let called = world
-            .units
-            .iter()
-            .find(|u| u.site == real.site && u.slot == real.slot)
-            .is_some_and(|u| u.status == Status::Destroyed);
+        let ours = world.units.iter().position(|u| u.site == real.site && u.slot == real.slot);
+        let called = ours.is_some_and(|i| world.units[i].status == Status::Destroyed);
+        if real.alive && called {
+            let i = ours.unwrap();
+            println!("wrong: {} {}, {} - {}", if real.team == team { "friendly" } else { "enemy" }, real.id, world.how(&world.units[i]), world.explain(i, sim.t + 1000.0));
+        }
         let score = &mut out[group];
         score.dead += usize::from(!real.alive);
         let knowable = !real.alive && (real.in_range_s >= 40.0 || real.team == team);
@@ -237,21 +238,28 @@ fn sites_taken_before_joining_have_the_right_owner() {
 /// tells whose building it was.
 #[test]
 fn reads_depot_kills_in_any_language() {
-    use ntl_engine::world::{killer_team, parse_kill};
+    use ntl_engine::feed::Reader;
     let pack = pack();
+    let reader = Reader::new(&pack);
     for line in [
         "Hunter (F-16C) destroyed Fuel depot",
         "=ABC= Nick (F-16C) zniszczył Skład paliw",
         "Ник (F-16C) уничтожил Склад топлива",
     ] {
-        let ids = parse_kill(line, &pack).unwrap_or_else(|| panic!("not understood: {line}"));
-        assert!(ids.iter().any(|id| id == "nt_fuel_factory"), "{line}: {ids:?}");
+        let read = reader.read(line, &pack).unwrap_or_else(|| panic!("not understood: {line}"));
+        assert!(read.victims.iter().any(|id| id == "nt_fuel_factory"), "{line}: {read:?}");
     }
     let name = |part: &str| pack.core.vehicles.values().find(|v| v.3.starts_with(part)).map(|v| v.3.clone()).unwrap();
     for (plane, side) in [(name("Su-30"), 1), (name("F-15E"), 2)] {
-        assert_eq!(killer_team(&format!("Nick ({plane}) destroyed Fuel depot"), &pack), Some(side), "{plane}");
+        let by = reader.read(&format!("=A= Nick ({plane}) destroyed Fuel depot"), &pack).unwrap().by;
+        assert_eq!((by.team, by.name.as_str()), (Some(side), "=A= Nick"), "{plane}");
     }
-    assert_eq!(killer_team("Nick destroyed Fuel depot", &pack), None);
+    assert_eq!(reader.read("Nick destroyed Fuel depot", &pack).unwrap().by.team, None);
+    // units of the mission write no name; which side they are on is known
+    for (line, side) in [("T-80BVM destroyed Fuel depot", 1), ("(M1A2 SEPv2) destroyed Ammo depot", 2)] {
+        let by = reader.read(line, &pack).unwrap().by;
+        assert_eq!((by.team, by.name.as_str()), (Some(side), ""), "{line}");
+    }
 }
 
 /// Whatever the game calls a building's icon, the app finds out by itself.
@@ -269,4 +277,46 @@ fn learns_unfamiliar_building_icons() {
     assert_eq!(engine.identity().era, Some(1), "{:?}", engine.identity().why);
     let seen = engine.world().unwrap().units.iter().filter(|u| u.building && u.status == Status::Alive).count();
     assert!(seen >= 10, "buildings on the map are recognised: {seen}");
+}
+
+/// Players can swap the two colours or choose any others.
+#[test]
+fn finds_out_which_colour_is_whose() {
+    use ntl_engine::colours::ColourChoice;
+    use ntl_engine::sim::{ALLY, ENEMY};
+    let pack = pack();
+    let (white, purple, orange) = ([250, 250, 250], [200, 60, 220], [255, 140, 0]);
+    // friends, enemies, minutes into the battle, player's team
+    for (own, other, minutes, team) in [(ENEMY, ALLY, 0.0, 1), (ENEMY, ALLY, 25.0, 2), (white, purple, 0.0, 2), (orange, white, 25.0, 1), (ALLY, orange, 10.0, 2)] {
+        let mut sim = Sim::new(pack.clone(), 1, 0, pack.core.eras.len() - 2, team, 21);
+        sim.colours = [own, other];
+        while sim.t < minutes * 60.0 {
+            sim.step(1.0);
+        }
+        let mut engine = Engine::new(pack.clone());
+        let until = sim.t + 8.0;
+        while sim.t < until {
+            sim.step(0.4);
+            engine.ingest(&sim.frame(0), sim.t + 1000.0);
+        }
+        let world = engine.world().expect("recognised");
+        assert_eq!((world.level, world.variant, world.my_team), (1, 0, team), "{own:?} against {other:?} after {minutes} min: {:?}", engine.identity().why);
+        // the next battle, after a restart of the app: right from the first answer
+        let mut next = Sim::new(pack.clone(), 0, 0, pack.core.eras.len() - 1, 3 - team, 22);
+        next.colours = [own, other];
+        let mut again = Engine::new(pack.clone());
+        again.set_settings(engine.settings().clone());
+        next.step(0.4);
+        again.ingest(&next.frame(0), 1.0);
+        assert_eq!(again.world().map(|w| (w.level, w.my_team)), Some((0, 3 - team)), "{own:?} against {other:?}, learned");
+    }
+    // the user's word counts, right or wrong
+    let mut sim = Sim::new(pack.clone(), 1, 0, 3, 1, 23);
+    let mut engine = Engine::new(pack.clone());
+    engine.set_settings(ntl_engine::engine::Settings { colours: ColourChoice::Swapped, ..Default::default() });
+    for _ in 0..20 {
+        sim.step(0.4);
+        engine.ingest(&sim.frame(0), sim.t + 1000.0);
+    }
+    assert!(engine.identity().why.iter().any(|w| w.contains("your side is red")), "{:?}", engine.identity().why);
 }

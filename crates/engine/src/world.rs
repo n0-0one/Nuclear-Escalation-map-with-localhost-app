@@ -4,8 +4,8 @@
 //!
 //! 1. A manual mark by the user.
 //! 2. The unit is on the game's map right now -> alive.
-//! 3. The kill feed names the unit type and one unit of that type just left
-//!    the map (or only one exists) -> destroyed, confirmed.
+//! 3. The kill feed names the unit type, and of all units of that type this one
+//!    fits best and well enough (see `ledger.rs`) -> destroyed.
 //! 4. The unit left the map while its neighbours in the same site stayed
 //!    visible -> destroyed, likely. Enemy units are only drawn while a
 //!    friendly unit detects them, so vanishing alone proves nothing; the
@@ -26,16 +26,13 @@
 
 use crate::geo::{Grid, V2};
 use crate::pack::{Level, Pack};
+use crate::ledger::Kill;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 
 /// A map icon within this distance of a mission placement is that unit. The
 /// game's icons can sit tens of metres off the mission position, and each
 /// icon and each unit is used once per frame, nearest pairs first.
-/// Kill-feed lines this close together, and units this close to each other,
-/// can belong to one explosion.
-const BLAST_S: f64 = 2.5;
-const BLAST_M: f64 = 1200.0;
 /// How far around a site other enemy units show that the team can see there.
 const WIDE_M: f64 = 9000.0;
 /// Depot buildings share the unit list; their slots start here.
@@ -52,8 +49,6 @@ const FOREIGN_PENALTY_M: f64 = 25.0;
 const CAPTURE_HOLD_S: f64 = 4.0;
 /// Units this close count as neighbours that share detection.
 const WITNESS_M: f64 = 450.0;
-/// A kill-feed line and a disappearance this close in time belong together.
-const PAIR_S: f64 = 12.0;
 /// Neighbours must stay visible this long after a unit vanishes before the
 /// vanishing counts as a kill. When a detecting aircraft flies away, a whole
 /// site drops off the map within a second or two of each other.
@@ -97,11 +92,16 @@ pub struct Unit {
     /// When it was destroyed, if that is known.
     pub destroyed_at: Option<f64>,
     /// Latest moment it can have been destroyed.
-    gone_by: f64,
+    pub(crate) gone_by: f64,
     /// Decided only from its absence; a sighting then counts as a false call.
-    by_absence: bool,
+    pub(crate) by_absence: bool,
     /// When it was last found missing although its surroundings were on the map.
-    missed_at: f64,
+    pub(crate) missed_at: f64,
+    /// The kill-feed line that is laid at it (index into `World::kills`).
+    pub(crate) kill: Option<u32>,
+    pub(crate) before: Option<crate::ledger::Before>,
+    /// The latest moment it was certainly alive: seen, or marked so by the user.
+    pub(crate) alive_at: f64,
     /// A depot building (fuel tanks, ammo store, tank garage).
     pub building: bool,
     /// Index into `World::motions` for units that move (ships).
@@ -143,14 +143,6 @@ impl Unit {
     }
 }
 
-#[derive(Debug, Clone)]
-struct PendingKill {
-    ids: Vec<String>,
-    at: f64,
-    /// Side of the victim, when the line tells.
-    team: Option<u8>,
-}
-
 /// One stretch of time during which a unit's neighbours were on the map.
 #[derive(Debug, Clone, Copy)]
 struct Look {
@@ -160,6 +152,8 @@ struct Look {
     seen: bool,
     /// How far this stretch went towards "missing long enough" (1 = there).
     credit: f64,
+    /// How long that is, in seconds.
+    needed: f64,
 }
 
 /// Learns how long the game takes to show a unit whose neighbours it already
@@ -225,15 +219,27 @@ pub struct World {
     /// How far the game's icons sit from the mission positions, learned from
     /// matched pairs (the same shift for the whole map).
     pub offset: V2,
-    pending: VecDeque<PendingKill>,
-    recent_vanish: VecDeque<(u32, f64)>,
+    /// Every kill-feed line about a fixed unit, and what became of it.
+    pub(crate) kills: Vec<Kill>,
+    /// The lines may still be the last battle's.
+    pub(crate) held: bool,
+    /// Something has happened that may settle an open line.
+    pub(crate) stirred: bool,
+    pub(crate) reasoned_at: f64,
+    /// How likely each name in the feed is the player's.
+    pub own_names: HashMap<String, f64>,
+    /// Vehicles of these types also drive in columns: about how many right now.
+    pub on_road: HashMap<String, f64>,
     detect_loss_s: f64,
     looks: Vec<Option<Look>>,
-    /// The same, added up over earlier stretches since the unit was last seen.
+    /// The same, added up over earlier stretches since the unit was last seen, and when that was.
     evidence: Vec<f64>,
+    evidence_at: Vec<f64>,
     pub absence: Absence,
     /// Since when enough friendly units are on the map to trust that all are sent.
     friendly_since: Option<f64>,
+    /// Whether the game draws enemy buildings at all, as far as has been seen.
+    buildings_drawn: bool,
     /// Since when buildings of [the player's side, the enemy] are clearly being drawn.
     buildings_since: [Option<f64>; 2],
     /// Buildings of each site: indexes into `units`, the depot itself first.
@@ -328,6 +334,9 @@ impl World {
                     gone_by: f64::NEG_INFINITY,
                     by_absence: false,
                     missed_at: f64::NEG_INFINITY,
+                    kill: None,
+                    before: None,
+                    alive_at: f64::NEG_INFINITY,
                     building: false,
                     mobile,
                 });
@@ -356,6 +365,9 @@ impl World {
                     gone_by: f64::NEG_INFINITY,
                     by_absence: false,
                     missed_at: f64::NEG_INFINITY,
+                    kill: None,
+                    before: None,
+                    alive_at: f64::NEG_INFINITY,
                     building: true,
                     mobile: None,
                 });
@@ -390,9 +402,11 @@ impl World {
         World {
             looks: vec![None; count],
             evidence: vec![0.0; count],
+            evidence_at: vec![f64::NEG_INFINITY; count],
             absence: Absence::default(),
             friendly_since: None,
             buildings_since: [None; 2],
+            buildings_drawn: false,
             site_buildings,
             repair_s: restore.depot_repair_seconds,
             marked: vec![None; original.len()],
@@ -413,8 +427,12 @@ impl World {
             grid,
             grid_unit,
             offset: V2(0.0, 0.0),
-            pending: VecDeque::new(),
-            recent_vanish: VecDeque::new(),
+            kills: Vec::new(),
+            held: false,
+            stirred: false,
+            reasoned_at: f64::NEG_INFINITY,
+            own_names: HashMap::new(),
+            on_road: HashMap::new(),
             detect_loss_s: var.detect_loss_s,
         }
     }
@@ -703,14 +721,16 @@ impl World {
             if settled && team != self.owner[si] && self.owner_proof[si] != Proof::Manual {
                 // What stands there now is that side's garrison, seen or not.
                 self.set_owner(si as u16, team, Proof::Confirmed, now);
-                for &index in self.site_units[si].iter().chain(&self.site_buildings[si]) {
+                let garrison: Vec<u32> = self.site_units[si].iter().chain(&self.site_buildings[si]).copied().collect();
+                for index in garrison {
+                    self.back(index, true);
                     let unit = &mut self.units[index as usize];
                     unit.status = Status::Unknown;
                     unit.proof = Proof::None;
                     unit.seen_at = f64::NEG_INFINITY;
                     unit.streak_from = f64::NEG_INFINITY;
                     self.looks[index as usize] = None;
-                self.evidence[index as usize] = 0.0;
+                    self.evidence[index as usize] = 0.0;
                 }
                 changed.push((si as u16, team));
             }
@@ -733,6 +753,10 @@ impl World {
         };
         self.occupied_since[si] = None;
         if flipped {
+            let all: Vec<u32> = self.site_units[si].iter().chain(&self.site_buildings[si]).copied().collect();
+            for index in all {
+                self.back(index, true); // its lines are about the garrison before
+            }
             for &index in self.site_buildings[si].iter() {
                 let unit = &mut self.units[index as usize];
                 unit.team = team;
@@ -760,6 +784,7 @@ impl World {
                 unit.lost_at = None;
                 if proof != Proof::Manual {
                     unit.seen_at = now;
+                    unit.alive_at = now;
                     unit.streak_from = now;
                 }
             }
@@ -770,7 +795,6 @@ impl World {
     /// nothing that was being timed may count that time, and what was alive
     /// then has to be seen again. What was destroyed stays destroyed.
     pub fn resume(&mut self) {
-        self.recent_vanish.clear();
         self.looks.fill(None);
         self.friendly_since = None;
         self.buildings_since = [None; 2];
@@ -785,13 +809,31 @@ impl World {
         }
     }
 
+    /// How it is known that a unit is destroyed.
+    pub fn how(&self, unit: &Unit) -> &'static str {
+        match unit.kill.map(|k| self.kills[k as usize].sure) {
+            _ if unit.status != Status::Destroyed => "",
+            _ if unit.proof == Proof::Manual => "marked",
+            Some(true) => "seen",
+            Some(false) => "reasoned",
+            None if unit.by_absence => "missing",
+            None => "vanished",
+        }
+    }
+
     /// Records that a unit is on the map right now.
     pub fn see(&mut self, index: u32, now: f64) -> bool {
+        if self.units[index as usize].status == Status::Destroyed {
+            // brought back by the mission, or never destroyed at all?
+            let returned = self.due(&self.units[index as usize]).is_some_and(|(at, _)| now > at - 60.0);
+            self.back(index, returned);
+        }
         let unit = &mut self.units[index as usize];
         if now - unit.seen_at > 1.6 {
             unit.streak_from = now;
         }
         unit.seen_at = now;
+        unit.alive_at = now;
         unit.lost_at = None;
         let was_destroyed = unit.status == Status::Destroyed;
         let false_call = was_destroyed && unit.by_absence;
@@ -811,7 +853,10 @@ impl World {
 
     /// A repaired depot gets all its guards back.
     fn guards_return(&mut self, site: usize) {
-        for &index in &self.site_units[site] {
+        for index in self.site_units[site].clone() {
+            if self.units[index as usize].status == Status::Destroyed {
+                self.back(index, true);
+            }
             let unit = &mut self.units[index as usize];
             if unit.status == Status::Destroyed && unit.proof != Proof::Manual {
                 unit.status = Status::Unknown;
@@ -857,6 +902,7 @@ impl World {
             })
             .collect();
         for index in due {
+            self.back(index, true);
             let unit = &mut self.units[index as usize];
             unit.status = Status::Unknown;
             unit.proof = Proof::None;
@@ -970,6 +1016,7 @@ impl World {
         // Then every standing one is, so most of those not known to be gone must be there.
         hold(&mut self.buildings_since[1], built[1].2 >= 4 && built[1].1 * 2 >= built[1].0);
         let known_buildings = self.units.iter().filter(|u| u.building && u.team != self.my_team && u.seen_at.is_finite()).count() >= 3;
+        self.buildings_drawn = known_buildings;
         let long = |since: Option<f64>, s: f64| since.is_some_and(|at| now - at >= s);
 
         let wait = self.absence.wait();
@@ -989,6 +1036,7 @@ impl World {
                 if !visible && long(sent, 8.0) && now - unit.seen_at > 6.0 {
                     if unit.status == Status::Destroyed {
                         unit.missed_at = now;
+                        unit.missing_too(now);
                     } else {
                         gone.push(index);
                     }
@@ -1002,12 +1050,13 @@ impl World {
                 if let Some(look) = self.looks[i].filter(|l| now - l.last > 3.0) {
                     // several passes that each fell a little short add up
                     self.evidence[i] += look.credit.min(0.6);
+                    self.evidence_at[i] = look.last;
                     self.looks[i] = None;
                 }
                 continue;
             }
             let streak = self.units[i].streak_from;
-            let look = self.looks[i].get_or_insert(Look { from: now, last: now, seen: false, credit: 0.0 });
+            let look = self.looks[i].get_or_insert(Look { from: now, last: now, seen: false, credit: 0.0, needed: wait });
             look.last = now;
             if visible {
                 look.credit = 0.0;
@@ -1024,7 +1073,9 @@ impl World {
                 if now - look.from >= wait {
                     self.units[i].missed_at = now;
                 }
-                continue;
+                if !self.units[i].only_supposed() {
+                    continue;
+                }
             }
             if building && !known_buildings {
                 continue;
@@ -1039,17 +1090,48 @@ impl World {
             } else {
                 wait * 3.0
             };
+            look.needed = needed;
             look.credit = (now - look.from.max(unit.seen_at)) / needed;
             if look.credit >= 1.0 || (look.credit >= 0.3 && look.credit + self.evidence[i] >= 1.0) {
                 self.evidence[i] = 0.0;
-                gone.push(index);
+                if self.units[i].status == Status::Destroyed {
+                    self.units[i].missing_too(now);
+                } else {
+                    gone.push(index);
+                }
             }
         }
         gone
     }
 
-    /// A neighbour that was visible before the unit vanished and still is.
-    fn witnessed(&self, index: u32, lost_at: f64, now: f64) -> bool {
+    /// How long a unit has been missing although its surroundings were on the map,
+    /// before and after a moment; 1 = long enough to call it gone.
+    pub(crate) fn missed(&self, index: u32, at: f64, now: f64) -> Option<(f64, f64)> {
+        let i = index as usize;
+        let unit = &self.units[i];
+        if unit.visible(now) || (unit.building && !self.buildings_drawn) {
+            return None;
+        }
+        let (mut before, mut after) = (0.0, 0.0);
+        if self.evidence_at[i] > at {
+            after += self.evidence[i];
+        } else {
+            before += self.evidence[i];
+        }
+        if let Some(look) = &self.looks[i] {
+            let from = look.from.max(unit.seen_at);
+            before += (at.min(look.last) - from).max(0.0) / look.needed.max(1.0);
+            after += (look.last - from.max(at)).max(0.0) / look.needed.max(1.0);
+        }
+        Some((before, after))
+    }
+
+    /// A neighbour that was visible before the unit vanished and still is, a few
+    /// seconds later: when a detecting aircraft leaves, a whole site drops off the map.
+    pub(crate) fn witnessed(&self, index: u32, lost_at: f64, now: f64) -> bool {
+        if now - lost_at < WITNESS_HOLD_S {
+            return false;
+        }
         self.neighbours[index as usize].iter().any(|&other| {
             let o = &self.units[other as usize];
             o.visible(now) && o.streak_from <= lost_at
@@ -1062,48 +1144,11 @@ impl World {
         let mut changed = Vec::new();
         self.bring_back(now);
         // newly vanished
-        for index in 0..self.units.len() {
-            let unit = &mut self.units[index];
-            if unit.lost_at.is_none()
-                && unit.seen_at.is_finite()
-                && !unit.visible(now)
-                && unit.status == Status::Alive
-            {
+        for unit in &mut self.units {
+            if unit.lost_at.is_none() && unit.seen_at.is_finite() && !unit.visible(now) && unit.status == Status::Alive {
                 unit.lost_at = Some(unit.seen_at);
-                self.recent_vanish.push_back((index as u32, unit.seen_at));
+                self.stirred = true;
             }
-        }
-        while self
-            .recent_vanish
-            .front()
-            .is_some_and(|(_, at)| now - at > 120.0)
-        {
-            self.recent_vanish.pop_front();
-        }
-        while self
-            .pending
-            .front()
-            .is_some_and(|kill| now - kill.at > 900.0)
-        {
-            self.pending.pop_front();
-        }
-
-        // kill-feed lines still waiting for their icon to disappear
-        let mut resolved = Vec::new();
-        for (pi, kill) in self.pending.iter().enumerate() {
-            if now - kill.at > PAIR_S + WITNESS_HOLD_S + 2.0 {
-                continue;
-            }
-            if let Some(index) = self.vanished_candidate(&kill.ids, kill.team, kill.at, now) {
-                if !resolved.iter().any(|(_, taken)| *taken == index) {
-                    resolved.push((pi, index));
-                }
-            }
-        }
-        for (pi, index) in resolved.into_iter().rev() {
-            self.pending.remove(pi);
-            self.destroy(index, Proof::Confirmed, now);
-            changed.push(index);
         }
 
         // vanished while neighbours stayed visible
@@ -1129,175 +1174,40 @@ impl World {
             if !(friendly || self.witnessed(index as u32, lost_at, now)) {
                 continue;
             }
-            // A waiting kill-feed line for this unit type makes it certain.
-            let proof = self.claim_kill(index as u32, lost_at - 120.0, lost_at + 120.0);
-            self.destroy(index as u32, proof, now);
+            self.destroy(index as u32, Proof::Likely, now);
             changed.push(index as u32);
         }
 
         // missing although it should be on the map, perhaps since before the app joined
         for index in self.missing(now) {
-            let seen_at = self.units[index as usize].seen_at;
-            let known = seen_at.is_finite();
-            let proof = self.claim_kill(index, seen_at - 5.0, now);
-            self.destroy(index, proof, now);
+            let known = self.units[index as usize].seen_at.is_finite();
+            self.destroy(index, Proof::Likely, now);
             let unit = &mut self.units[index as usize];
-            if proof == Proof::Likely {
-                unit.by_absence = true;
-                self.absence.calls += 1;
-                if !known {
-                    unit.destroyed_at = None; // nobody saw when
-                }
+            unit.by_absence = true;
+            if !known {
+                unit.destroyed_at = None; // nobody saw when
             }
+            self.absence.calls += 1;
             changed.push(index);
         }
 
-        changed.extend(self.same_blast(now));
-
-        // Process of elimination: as many open kills of a type as there are
-        // units of it that nobody has seen alive since. Then it was those.
-        let ripe: Vec<PendingKill> = self
-            .pending
-            .iter()
-            .filter(|kill| now - kill.at >= self.detect_loss_s + 5.0)
-            .cloned()
-            .collect();
-        let mut done: Vec<(Vec<String>, Option<u8>)> = Vec::new();
-        for kill in &ripe {
-            let key = (kill.ids.clone(), kill.team);
-            if done.contains(&key) {
-                continue;
-            }
-            let same: Vec<f64> = ripe.iter().filter(|k| k.ids == kill.ids && k.team == kill.team).map(|k| k.at).collect();
-            let latest = same.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let candidates: Vec<u32> = (0..self.units.len() as u32)
-                .filter(|&i| {
-                    let unit = &self.units[i as usize];
-                    self.fits(unit, &kill.ids, kill.team) && unit.status != Status::Destroyed
+        // Lines about units that the mission has brought back by now tell nothing any more.
+        if self.kills.iter().any(|k| !k.closed && k.unit.is_none() && now - k.at > 900.0) {
+            let returns = |unit: &Unit| unit.restore_s.is_some() || !self.site_buildings[unit.site as usize].is_empty();
+            let old: Vec<usize> = (0..self.kills.len())
+                .filter(|&k| {
+                    let kill = &self.kills[k];
+                    !kill.closed && kill.unit.is_none() && now - kill.at > 900.0 && kill.who.iter().all(|&i| returns(&self.units[i as usize]))
                 })
                 .collect();
-            let possible: Vec<u32> = candidates
-                .iter()
-                .copied()
-                .filter(|&i| self.units[i as usize].seen_at < latest + 1.0)
-                .collect();
-            if candidates.len() > possible.len() && possible.len() == same.len() {
-                self.pending.retain(|k| !(k.ids == kill.ids && k.team == kill.team && now - k.at >= self.detect_loss_s + 5.0));
-                for index in possible {
-                    self.destroy(index, Proof::Likely, now);
-                    changed.push(index);
-                }
+            for k in old {
+                self.kills[k].closed = true;
             }
-            done.push(key);
+        }
+        if !self.kills.is_empty() && (self.stirred || now - self.reasoned_at >= 2.0) {
+            changed.extend(self.reason(now));
         }
         changed
-    }
-
-    /// One big bomb writes many kill-feed lines at once. Where some of its
-    /// victims are known, the others stood nearby: an open line is settled
-    /// when its type has no more candidates there than there are such lines.
-    fn same_blast(&mut self, now: f64) -> Vec<u32> {
-        let mut changed = Vec::new();
-        let recent: Vec<PendingKill> = self
-            .pending
-            .iter()
-            .filter(|k| (3.0..90.0).contains(&(now - k.at)))
-            .cloned()
-            .collect();
-        let mut done: Vec<(Vec<String>, i64)> = Vec::new();
-        for kill in &recent {
-            let key = (kill.ids.clone(), kill.at.round() as i64);
-            if done.contains(&key) {
-                continue;
-            }
-            done.push(key);
-            let hit: Vec<V2> = self
-                .units
-                .iter()
-                .filter(|u| u.mobile.is_none())
-                .filter(|u| {
-                    let when = match u.status {
-                        Status::Destroyed if !u.by_absence => u.destroyed_at,
-                        _ => u.lost_at,
-                    };
-                    when.is_some_and(|at| (at - kill.at).abs() < BLAST_S)
-                })
-                .map(|u| u.pos)
-                .collect();
-            // One loss at the same moment may be chance; a building's guards are not.
-            let building = self.units.iter().any(|u| u.building && kill.ids.contains(&u.id));
-            if hit.len() < if building { 1 } else { 2 } {
-                continue;
-            }
-            let near: Vec<u32> = (0..self.units.len() as u32)
-                .filter(|&i| {
-                    let unit = &self.units[i as usize];
-                    self.fits(unit, &kill.ids, kill.team)
-                        && unit.status != Status::Destroyed
-                        && unit.seen_at < kill.at + 1.0
-                        && hit.iter().filter(|p| p.dist(unit.pos) < if building { 400.0 } else { BLAST_M }).count() * 2 >= hit.len()
-                })
-                .collect();
-            let lines = self
-                .pending
-                .iter()
-                .filter(|k| k.ids == kill.ids && k.team == kill.team && (k.at - kill.at).abs() < BLAST_S)
-                .count();
-            if near.is_empty() || near.len() > lines {
-                continue;
-            }
-            for index in near {
-                self.claim_kill(index, kill.at - BLAST_S, kill.at + BLAST_S);
-                self.destroy(index, Proof::Confirmed, now);
-                let unit = &mut self.units[index as usize];
-                unit.destroyed_at = Some(kill.at);
-                unit.gone_by = kill.at;
-                changed.push(index);
-            }
-        }
-        changed
-    }
-
-    /// The unit a kill-feed line at `kill_at` most plausibly refers to, among
-    /// units of the named type that have just left the map.
-    fn vanished_candidate(&self, ids: &[String], team: Option<u8>, kill_at: f64, now: f64) -> Option<u32> {
-        let mut near: Vec<(u32, f64)> = self
-            .recent_vanish
-            .iter()
-            .filter(|(index, at)| {
-                let unit = &self.units[*index as usize];
-                (kill_at - at).abs() < PAIR_S
-                    && self.fits(unit, ids, team)
-                    && unit.status == Status::Alive
-                    && unit.lost_at.is_some()
-            })
-            .map(|(index, at)| (*index, *at))
-            .collect();
-        near.sort_by(|a, b| {
-            (kill_at - a.1)
-                .abs()
-                .partial_cmp(&(kill_at - b.1).abs())
-                .unwrap()
-        });
-        for &(index, at) in &near {
-            let unit = &self.units[index as usize];
-            // Friendly units are always on the map, so vanishing is enough.
-            if unit.team == self.my_team && now - at >= 1.6 {
-                return Some(index);
-            }
-            if now - at >= WITNESS_HOLD_S && self.witnessed(index, at, now) {
-                return Some(index);
-            }
-        }
-        // A unit with no neighbours (or a ship) can only be judged by timing.
-        if let [(index, at)] = near[..] {
-            let lone = self.neighbours[index as usize].is_empty()
-                || self.units[index as usize].mobile.is_some();
-            if lone && (kill_at - at).abs() < 4.0 && now - at >= WITNESS_HOLD_S {
-                return Some(index);
-            }
-        }
-        None
     }
 
     fn destroy(&mut self, index: u32, proof: Proof, now: f64) {
@@ -1310,112 +1220,7 @@ impl World {
         unit.missed_at = now;
         unit.by_absence = false;
         unit.lost_at = None;
-    }
-
-    /// Whether a kill-feed line can mean this unit.
-    fn fits(&self, unit: &Unit, ids: &[String], team: Option<u8>) -> bool {
-        team.map_or(true, |t| t == unit.team) && ids.contains(&unit.id)
-    }
-
-    /// Uses up an open kill-feed line for this unit from the given time span:
-    /// then its destruction is certain.
-    fn claim_kill(&mut self, index: u32, from: f64, to: f64) -> Proof {
-        let unit = &self.units[index as usize];
-        match self
-            .pending
-            .iter()
-            .position(|kill| self.fits(unit, &kill.ids, kill.team) && kill.at >= from && kill.at <= to)
-        {
-            Some(pi) => {
-                self.pending.remove(pi);
-                Proof::Confirmed
-            }
-            None => Proof::Likely,
-        }
-    }
-
-    /// Feeds one kill-feed line that names a unit type.
-    /// `team` is the victim's side when the line tells.
-    pub fn kill_feed(
-        &mut self,
-        ids: &[String],
-        team: Option<u8>,
-        now: f64,
-        core: &crate::pack::Core,
-    ) -> KillOutcome {
-        let name = ids
-            .first()
-            .map(|id| core.name_of(id).to_string())
-            .unwrap_or_default();
-        let candidates: Vec<u32> = (0..self.units.len() as u32)
-            .filter(|&i| {
-                let unit = &self.units[i as usize];
-                self.fits(unit, ids, team)
-                    && !(unit.status == Status::Destroyed && unit.proof != Proof::Likely)
-            })
-            .collect();
-        if candidates.is_empty() {
-            return KillOutcome::NotFixed;
-        }
-        // An earlier "likely" call for this type is now confirmed.
-        if let Some(&index) = candidates.iter().find(|&&i| {
-            let unit = &self.units[i as usize];
-            unit.status == Status::Destroyed
-                && unit.proof == Proof::Likely
-                && unit.destroyed_at.is_some_and(|at| (now - at).abs() < 60.0)
-        }) {
-            self.units[index as usize].proof = Proof::Confirmed;
-            return KillOutcome::Located(self.units[index as usize].site, name);
-        }
-        let alive: Vec<u32> = candidates
-            .iter()
-            .copied()
-            .filter(|&i| self.units[i as usize].status != Status::Destroyed)
-            .collect();
-        let pick = if alive.len() == 1 {
-            Some(alive[0])
-        } else {
-            self.vanished_candidate(ids, team, now, now)
-        };
-        match pick {
-            Some(index) => {
-                self.destroy(index, Proof::Confirmed, now);
-                KillOutcome::Located(self.units[index as usize].site, name)
-            }
-            None => {
-                self.pending.push_back(PendingKill {
-                    ids: ids.to_vec(),
-                    at: now,
-                    team,
-                });
-                KillOutcome::Unlocated(name)
-            }
-        }
-    }
-
-    /// Notes a kill from before this world existed. Nothing is decided yet: it may
-    /// even be the last battle's.
-    pub fn recall(&mut self, ids: &[String], team: Option<u8>, at: f64) {
-        if self.units.iter().any(|unit| self.fits(unit, ids, team)) {
-            self.pending.push_back(PendingKill { ids: ids.to_vec(), at, team });
-        }
-    }
-
-    /// The recalled kills are certain to be this battle's: where only one unit
-    /// can be meant, it was that one.
-    pub fn trust(&mut self) {
-        for kill in std::mem::take(&mut self.pending) {
-            let mut left = (0..self.units.len() as u32).filter(|&i| {
-                let unit = &self.units[i as usize];
-                self.fits(unit, &kill.ids, kill.team) && unit.status != Status::Destroyed
-            });
-            match (left.next(), left.next()) {
-                (Some(only), None) if self.units[only as usize].seen_at < kill.at + 1.0 => {
-                    self.destroy(only, Proof::Confirmed, kill.at)
-                }
-                _ => self.pending.push_back(kill),
-            }
-        }
+        self.stirred = true;
     }
 
     /// Takes over what the user marked by hand in an earlier version of this world.
@@ -1433,41 +1238,19 @@ impl World {
         }
     }
 
-    pub fn unlocated_kills(&self) -> usize {
-        self.pending.len()
-    }
-
-    /// For each kill-feed line not yet tied to a unit: the units it can still
-    /// be, i.e. of the named type, not destroyed, and not seen alive since.
-    pub fn suspects(&self, now: f64) -> Vec<(String, f64, Vec<u32>)> {
-        self.pending
-            .iter()
-            .map(|kill| {
-                let units = (0..self.units.len() as u32)
-                    .filter(|&i| {
-                        let unit = &self.units[i as usize];
-                        self.fits(unit, &kill.ids, kill.team)
-                            && unit.status != Status::Destroyed
-                            && unit.seen_at < kill.at + 1.0
-                            && !unit.visible(now)
-                    })
-                    .collect();
-                (
-                    kill.ids.first().cloned().unwrap_or_default(),
-                    now - kill.at,
-                    units,
-                )
-            })
-            .collect()
-    }
-
     /// Manual mark for a whole site or one unit of it.
     pub fn mark(&mut self, site: u16, slot: Option<u16>, destroyed: Option<bool>, now: f64) {
-        for unit in self
-            .units
-            .iter_mut()
-            .filter(|u| u.site == site && slot.map_or(true, |s| s == u.slot))
-        {
+        let meant: Vec<u32> = (0..self.units.len() as u32)
+            .filter(|&i| {
+                let unit = &self.units[i as usize];
+                unit.site == site && slot.map_or(true, |s| s == unit.slot)
+            })
+            .collect();
+        for index in meant {
+            if destroyed != Some(true) {
+                self.back(index, false);
+            }
+            let unit = &mut self.units[index as usize];
             match destroyed {
                 Some(true) => {
                     unit.status = Status::Destroyed;
@@ -1479,6 +1262,7 @@ impl World {
                     unit.status = Status::Alive;
                     unit.proof = Proof::Manual;
                     unit.destroyed_at = None;
+                    unit.alive_at = now;
                 }
                 None => {
                     unit.status = Status::Unknown;
@@ -1489,6 +1273,7 @@ impl World {
             unit.lost_at = None;
             unit.by_absence = false;
         }
+        self.stirred = true;
     }
 
     /// Seconds until a destroyed unit may come back, if the mission restores it.
@@ -1498,61 +1283,4 @@ impl World {
         }
         self.due(unit).filter(|(_, known)| *known).map(|(at, _)| at - now)
     }
-}
-
-/// Which side a kill-feed line's killer flies for, read from the vehicle in
-/// brackets ("Nick (Su-27) destroyed ..."). The victim is then on the other side.
-pub fn killer_team(text: &str, pack: &Pack) -> Option<u8> {
-    let verbs = pack.core.hud.verbs.get("ground")?;
-    let lower = text.to_lowercase();
-    let at = verbs.iter().filter_map(|verb| lower.find(verb.as_str())).min()?;
-    let killer = &lower[..at];
-    let open = killer.rfind('(')?;
-    let vehicle = killer[open + 1..].split(')').next()?.trim();
-    if vehicle.len() < 2 {
-        return None;
-    }
-    let mut team = None;
-    for (_, country, _, name) in pack.core.vehicles.values() {
-        if name.to_lowercase() == vehicle {
-            let side = if matches!(country.as_str(), "ussr" | "china") { 1 } else { 2 };
-            if team.is_some_and(|t| t != side) {
-                return None; // both sides have one
-            }
-            team = Some(side);
-        }
-    }
-    team
-}
-
-/// Reads one kill-feed line. Returns the ids of the destroyed ground unit
-/// type, or `None` when the line is not a ground kill we recognise.
-pub fn parse_kill(text: &str, pack: &Pack) -> Option<Vec<String>> {
-    let lower = text.to_lowercase();
-    let hud = &pack.core.hud;
-    let verbs = hud.verbs.get("ground").map(Vec::as_slice).unwrap_or(&[]);
-    // "<killer> destroyed <victim>": the victim follows the verb.
-    let mut victim_part: Option<&str> = None;
-    for verb in verbs {
-        if let Some(at) = lower.find(verb.as_str()) {
-            victim_part = Some(&lower[at + verb.len()..]);
-            break;
-        }
-    }
-    let victim = victim_part?
-        .trim()
-        .trim_matches(|c: char| c == '.' || c == '!' || c == ':')
-        .trim();
-    if victim.is_empty() {
-        return None;
-    }
-    if let Some(ids) = hud.names.get(victim) {
-        return Some(ids.clone());
-    }
-    // Otherwise the longest known name contained in the victim part.
-    hud.names
-        .iter()
-        .filter(|(name, _)| name.len() >= 3 && victim.contains(name.as_str()))
-        .max_by_key(|(name, _)| name.len())
-        .map(|(_, ids)| ids.clone())
 }

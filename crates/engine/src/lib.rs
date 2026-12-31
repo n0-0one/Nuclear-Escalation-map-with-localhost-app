@@ -4,14 +4,18 @@
 //! own except for [`link`], which only ever talks to the game's read-only
 //! web interface on this computer (127.0.0.1:8111).
 
+pub mod colours;
 pub mod convoy;
 pub mod engine;
+pub mod feed;
 pub mod geo;
 #[cfg(feature = "link")]
 pub mod host;
 pub mod ident;
 #[cfg(feature = "link")]
 pub mod link;
+pub mod keep;
+pub mod ledger;
 pub mod pack;
 pub mod roads;
 pub mod sim;
