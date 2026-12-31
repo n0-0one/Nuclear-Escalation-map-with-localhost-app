@@ -4,7 +4,7 @@
 import { guest } from "../remote";
 import { phoneHere, shareOpen } from "./Share";
 import { signal } from "@preact/signals";
-import { applySettings, core, FILTERS, isLive, pickFilter, prefs, setPref, settings, snapshot, toggleLayer, view, level } from "../store";
+import { applySettings, core, FILTERS, isLive, pickFilter, prefs, setPref, settings, snapshot, toggleLayer, view, level, watchingAgain } from "../store";
 import { coverStats, terrainReady } from "../map/cover";
 import { crowds, focusOn, guide, siteName, steps, variant } from "../store";
 import { km } from "./format";
@@ -85,7 +85,7 @@ function BattleCapsule() {
   const lv = c.levels.find((l) => l.id === v.level);
   const era = c.eras.find((e) => e.id === v.era);
   const unsure = live && !s?.demo && !s?.unknown_map && (s?.battle.side_conf === "guess" || s?.battle.side_conf === "none");
-  const status = !s ? "Starting…" : s.demo ? "Demo" : s.link === "battle" ? "Live" : s.link === "menu" ? "Waiting for a battle" : "Game not running";
+  const status = !s ? "Starting…" : watchingAgain.value ? "Earlier battle" : s.demo ? "Demo" : s.link === "battle" ? "Live" : s.link === "menu" ? "Waiting for a battle" : "Game not running";
   return (
     <div class="anchor">
       <button class={`capsule material ${openPopover.value === "battle" ? "open" : ""}`} onClick={() => toggle("battle")}>
@@ -222,7 +222,7 @@ function ThreatChip() {
         <button class={`guide material ${aim.on ? "on" : ""}`} title="How far your point of interest is from this target. Click to see it close up; click a site to choose another target." onClick={() => focusOn(aim.p, 0.5)}>
           <i />
           {aim.on ? "On target" : <><span>Move your point</span><b>{steps(aim)}</b></>}
-          <span>{aim.name} · {siteName(v.sites[aim.site])}</span>
+          <span>{aim.name} · {siteName(v.sites[aim.site])}{aim.left > 0 && ` · then ${aim.left} more`}</span>
         </button>
       )}
       {crowd && (

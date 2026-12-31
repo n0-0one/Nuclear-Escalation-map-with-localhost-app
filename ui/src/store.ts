@@ -2,11 +2,15 @@
 
 import { computed, effect, signal, untracked } from "@preact/signals";
 import { command, isDesktop, packJson, shell, subscribe } from "./transport";
-import type { Core, Level, Manifest, Settings, ShipView, Site, Snapshot, Status, Proof, Variant } from "./types";
+import type { Core, Level, Manifest, Settings, ShipView, Site, Snapshot, Status, Proof, UnitSpec, Variant } from "./types";
 
 export const core = signal<Core | null>(null);
 export const manifest = signal<Manifest | null>(null);
+/** What the map shows: the battle now, or an earlier one that is being looked at again. */
 export const snapshot = signal<Snapshot | null>(null);
+/** The battle now, whatever is on the map. */
+export const liveSnapshot = signal<Snapshot | null>(null);
+export const watchingAgain = signal(false);
 export const level = signal<Level | null>(null);
 export const loadError = signal<string | null>(null);
 /** One-line message from the app itself (for example "new map data ready"). */
@@ -318,7 +322,7 @@ export function siteName(site: Site | undefined): string {
 const pending = signal<Partial<Settings>>({});
 /** The settings to show: changes appear at once, even while the engine is busy. */
 export const settings = computed<Settings | null>(() => {
-  const known = snapshot.value?.settings;
+  const known = liveSnapshot.value?.settings;
   return known ? { ...known, ...pending.value } : null;
 });
 let sendTimer = 0;
@@ -332,11 +336,11 @@ export function applySettings(patch: Partial<Settings>) {
     const next = settings.peek(), patch = pending.peek();
     if (!next) return;
     command("set_settings", next)
-      .then(() => (sent = { patch, seq: snapshot.peek()?.seq ?? 0 }))
+      .then(() => (sent = { patch, seq: liveSnapshot.peek()?.seq ?? 0 }))
       .catch(() => (pending.value = {}));
   }, 120);
 }
-snapshot.subscribe((s) => {
+liveSnapshot.subscribe((s) => {
   // One snapshot may still be on its way from before the change; the one after it has it.
   if (!sent || !s || s.seq < sent.seq + 2) return;
   const { patch } = sent;
@@ -353,7 +357,10 @@ export function start(news: (onSnapshot: (s: Snapshot) => void) => unknown = sub
     .then((c) => (core.value = c))
     .catch((e) => (loadError.value = `The map data could not be loaded (${e.message}).`));
   packJson<Manifest>("manifest.json").then((m) => (manifest.value = m)).catch(() => {});
-  news((s) => (snapshot.value = s));
+  news((s) => {
+    liveSnapshot.value = s;
+    if (!watchingAgain.peek()) snapshot.value = s;
+  });
   (window as any).__TAURI__?.event?.listen("data-updated", (event: { payload: string }) => {
     notice.value = `New map data for game version ${event.payload} is ready.`;
     noticeRestart.value = true;
@@ -398,38 +405,106 @@ export function start(news: (onSnapshot: (s: Snapshot) => void) => unknown = sub
   });
 }
 
-/** How far the player's point of interest is from the enemy target it is closest to. */
-export interface Guide { site: number; name: string; p: [number, number]; right: number; up: number; dist: number; on: boolean }
+/** What a unit does in an air-defence site. The radars guide the missiles, so those come first. */
+export type Role = "radar" | "launcher" | "guard";
+const roleOf = (spec: UnitSpec | undefined): Role => (spec?.icon === "radar" ? "radar" : spec?.icon === "sam" && (spec.eng || spec.ai_eng) ? "launcher" : "guard");
+/** The order in which to take a site apart: the radar that guides the missiles, other radars, launchers, the rest. */
+const rankOf = (spec: UnitSpec | undefined) => ({ radar: spec?.eng || spec?.ai_eng ? 0 : 1, launcher: 2, guard: 3 })[roleOf(spec)];
+
+/** One of the enemy's SAM sites: what is left of it. */
+export interface SamRow { si: number; name: string; kind: string; radars: boolean[]; launchers: boolean[]; state: "armed" | "blind" | "gone"; seen: boolean; reach: number }
+/** All of the enemy's SAM sites, the dangerous ones first. */
+export const samBoard = computed<SamRow[]>(() => {
+  const v = variant.value, c = core.value, bit = eraIndex.value, enemy = enemyTeam.value;
+  if (!v || !c) return [];
+  const rows: SamRow[] = [];
+  v.sites.forEach((site, si) => {
+    const state = siteStates.value.get(si);
+    if ((site.cat !== "long_sam" && site.cat !== "short_sam") || !state?.total || state.owner !== enemy) return;
+    const row: SamRow = { si, name: siteName(site), kind: "", radars: [], launchers: [], state: "armed", seen: state.visible > 0, reach: 0 };
+    site.units.forEach((u, slot) => {
+      if (!((u.e >> bit) & 1)) return;
+      const spec = c.units[u.u], role = roleOf(spec), alive = state.units.get(slot)?.[0] !== "destroyed";
+      if (role === "radar") row.radars.push(alive);
+      if (role !== "launcher") return;
+      row.launchers.push(alive);
+      row.kind ||= (spec?.s ?? spec?.n ?? "").replace(/"/g, "").replace(/ launcher$| \(TEL(AR)?\)$/i, "");
+      if (alive) row.reach = Math.max(row.reach, spec?.eng ?? spec?.ai_eng ?? 0);
+    });
+    const armed = row.launchers.includes(true);
+    row.state = !armed ? "gone" : row.radars.length && !row.radars.includes(true) ? "blind" : "armed";
+    rows.push(row);
+  });
+  const order = { armed: 0, blind: 1, gone: 2 };
+  return rows.sort((a, b) => order[a.state] - order[b.state] || b.reach - a.reach || a.si - b.si);
+});
+
+/** How far the player's point of interest is from the enemy target it is meant for. */
+export interface Guide { site: number; name: string; p: [number, number]; right: number; up: number; dist: number; on: boolean; /** Targets of the chosen site that the point has not been on yet. */ left: number }
 /** Farther away the point is on its way to somewhere else. */
 const GUIDE_M = 3000;
 const ON_TARGET_M = 15;
+/** This close to a target, that is the one the player means. */
+const MEANT_M = 45;
+/** Targets of the chosen site the point has been on: the next one is suggested without waiting for the hit. */
+const done = signal<{ site: number | null; targets: Set<string> }>({ site: null, targets: new Set() });
 export const guide = computed<Guide | null>(() => {
   const s = live.value ? snapshot.value : null, v = variant.value, c = core.value;
   const point = s?.contacts.find((x) => x.kind === "poi");
   if (!v || !c || !point) return null;
   const bit = eraIndex.value, states = siteStates.value, enemy = enemyTeam.value;
-  let best: Guide | null = null;
-  const look = (si: number, within: number) => {
+  const targets = (si: number) => {
     const site = v.sites[si], state = states.get(si);
     // a ship out of sight is only roughly where it is drawn
-    if (!state || state.owner !== enemy || (state.ship && state.ship.state !== "observed")) return;
-    const consider = (p: [number, number], name: string) => {
+    if (!state || state.owner !== enemy || (state.ship && state.ship.state !== "observed")) return [];
+    const found: { key: string; rank: number; guide: Guide }[] = [];
+    const add = (key: string, rank: number, p: [number, number], name: string) => {
       const right = p[0] - point.p[0], up = p[1] - point.p[1], dist = Math.hypot(right, up);
-      if (dist < (best?.dist ?? within)) best = { site: si, name, p, right, up, dist, on: dist <= ON_TARGET_M };
+      found.push({ key, rank, guide: { site: si, name, p, right, up, dist, on: dist <= ON_TARGET_M, left: 0 } });
     };
     site.units.forEach((u, slot) => {
       if (!((u.e >> bit) & 1) || state.units.get(slot)?.[0] === "destroyed") return;
       const spec = c.units[u.u];
-      consider(state.ship?.p ?? u.p, (spec?.s ?? spec?.n ?? u.u).replace(/"/g, ""));
+      add(`u${slot}`, rankOf(spec), state.ship?.p ?? u.p, (spec?.s ?? spec?.n ?? u.u).replace(/"/g, ""));
     });
     (site.bld ?? []).forEach((b, i) => {
-      if ((b.e >> bit) & 1 && state.buildings.get(i)?.[0] !== "destroyed") consider(b.p, c.buildings?.[b.u]?.n ?? "Building");
+      if ((b.e >> bit) & 1 && state.buildings.get(i)?.[0] !== "destroyed") add(`b${i}`, 0, b.p, c.buildings?.[b.u]?.n ?? "Building");
     });
+    return found;
   };
-  // a site the user clicked comes first, however far away the point still is
-  if (selected.value !== null && v.sites[selected.value]) look(selected.value, Infinity);
-  if (!best) v.sites.forEach((_, si) => look(si, GUIDE_M));
+  const nearest = (list: ReturnType<typeof targets>) => list.reduce<Guide | null>((best, t) => (t.guide.dist < (best?.dist ?? Infinity) ? t.guide : best), null);
+  // a site the user clicked comes first, however far away the point still is: one target after the other
+  const chosen = selected.value !== null && v.sites[selected.value] ? targets(selected.value) : [];
+  if (chosen.length) {
+    const seen = done.value.site === selected.value ? done.value.targets : new Set<string>();
+    const open = chosen.filter((t) => !seen.has(t.key)).sort((a, b) => a.rank - b.rank || a.guide.dist - b.guide.dist);
+    const close = nearest(chosen)!;
+    const next = close.dist <= MEANT_M ? close : open[0]?.guide ?? close;
+    return { ...next, left: open.filter((t) => t.guide !== next).length };
+  }
+  let best: Guide | null = null;
+  v.sites.forEach((_, si) => {
+    const close = nearest(targets(si));
+    if (close && close.dist < (best?.dist ?? GUIDE_M)) best = close;
+  });
   return best;
+});
+// remembers where the point has been resting
+let since = 0, resting = "";
+effect(() => {
+  const g = guide.value, chosen = selected.value;
+  untracked(() => {
+    if (done.value.site !== chosen) done.value = { site: chosen, targets: new Set() };
+    if (!g?.on || g.site !== chosen) return void (resting = "");
+    const where = `${g.site}:${g.p}`;
+    if (where !== resting) [resting, since] = [where, Date.now()];
+    else if (Date.now() - since > 1200) {
+      const site = variant.value?.sites[g.site], same = (p: [number, number]) => p[0] === g.p[0] && p[1] === g.p[1];
+      const slot = site?.units.findIndex((u) => same(u.p)) ?? -1, house = site?.bld?.findIndex((b) => same(b.p)) ?? -1;
+      const key = slot >= 0 ? `u${slot}` : `b${house}`;
+      if (!done.value.targets.has(key)) done.value = { site: chosen, targets: new Set([...done.value.targets, key]) };
+    }
+  });
 });
 /** "→ 120 m  ↑ 45 m", as on the game's map: north is up. */
 export function steps(g: Guide): string {

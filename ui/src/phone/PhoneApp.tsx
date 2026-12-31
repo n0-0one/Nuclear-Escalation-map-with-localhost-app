@@ -5,7 +5,7 @@
 import { computed, signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { core, crowds, enemyTeam, eraIndex, FILTERS, focusOn, guide, isLive, loadError, pickFilter, prefs, selected, setPref, siteName, siteStates, snapshot, steps, variant, BUILDING_SLOT, type SiteState } from "../store";
+import { core, crowds, enemyTeam, eraIndex, FILTERS, focusOn, guide, isLive, loadError, pickFilter, prefs, selected, setPref, samBoard, siteName, siteStates, snapshot, steps, variant, BUILDING_SLOT, type SamRow, type SiteState } from "../store";
 import { command } from "../transport";
 import { line } from "../remote";
 import { Pair } from "../Pair";
@@ -61,7 +61,7 @@ function Top() {
       {line.value === "lost" && <p class="note">Is the app still open there, and is this device in the same Wi-Fi? It connects again by itself.</p>}
       {g && (
         <div class={`guide ${g.on ? "on" : ""}`}>
-          <small>{g.name}</small>
+          <small>{g.name}{g.left > 0 && ` · then ${g.left} more`}</small>
           <b>{g.on ? "On target" : steps(g)}</b>
         </div>
       )}
@@ -126,13 +126,32 @@ function Targets({ v }: { v: Variant }) {
   );
 }
 
+/** What is left of a site: one mark per radar and launcher. */
+export const Parts = ({ row }: { row: SamRow }) => (
+  <span class="parts" title="Radars, then launchers">
+    {row.radars.map((alive, i) => <i key={`r${i}`} class={`radar ${alive ? "" : "gone"}`} />)}
+    {row.launchers.map((alive, i) => <i key={`l${i}`} class={alive ? "" : "gone"} />)}
+  </span>
+);
+const STATE = { armed: "Armed", blind: "No radar left", gone: "Out of action" };
+
 function Defence({ v }: { v: Variant }) {
   const s = snapshot.value!;
+  const board = samBoard.value;
   const cues = s.cues.map((cue) => ({ ...cue, p: siteStates.value.get(cue.site)?.p ?? v.sites[cue.site].p }));
   const me = s.player?.p, far = (p: [number, number]) => (me ? Math.hypot(p[0] - me[0], p[1] - me[1]) : 0);
   return (
     <>
-      {!cues.length && <Nothing>{s.player ? "No live enemy SAM site is known." : "Waiting for your position."}</Nothing>}
+      <h3>Enemy SAM sites</h3>
+      {board.map((row) => (
+        <button class={`row sam ${row.state}`} key={row.si} onClick={() => show(row.si, v)}>
+          <b>{row.name}<small>{row.kind}</small></b>
+          <Parts row={row} />
+          <span>{STATE[row.state]}{row.state === "armed" && ` · ${km(row.reach)}`}{row.seen && " · on the map now"}</span>
+        </button>
+      ))}
+      <h3>Nearest to you</h3>
+      {!cues.length && <Nothing>{s.player ? "No live enemy air defence is known." : "Waiting for your position."}</Nothing>}
       {cues.sort((a, b) => far(a.p) - far(b.p)).map((cue) => (
         <button class={`row ${me && far(cue.p) < cue.reach_m ? "danger" : ""}`} key={cue.site} onClick={() => show(cue.site, v)}>
           <strong>{cue.alive}/{cue.total}</strong>

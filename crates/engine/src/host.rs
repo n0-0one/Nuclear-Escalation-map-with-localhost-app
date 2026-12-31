@@ -4,6 +4,7 @@
 
 use crate::blackbox::BlackBox;
 use crate::console;
+use crate::diary::Diary;
 use crate::engine::{Engine, Settings};
 use crate::keep::Kept;
 use crate::link::Link;
@@ -59,6 +60,7 @@ struct Inner {
     /// When the battle was last written down.
     kept_at: f64,
     black_box: BlackBox,
+    diary: Diary,
 }
 
 impl Inner {
@@ -134,6 +136,7 @@ impl Host {
             }
             engine.expect(Kept::read(&path.with_file_name("battle.json")));
         }
+        let battles = settings_path.as_ref().map(|path| path.with_file_name("battles"));
         let link = game_base.as_deref().map_or_else(Link::new, Link::with_base);
         let snapshot = engine.snapshot();
         let text = serde_json::to_string(&Published { snapshot: &snapshot, demo: None, recording: None }).unwrap_or_default();
@@ -149,6 +152,7 @@ impl Host {
                 game_base,
                 kept_at: 0.0,
                 black_box: BlackBox::default(),
+                diary: Diary::new(battles),
             })),
             published: Arc::new((Mutex::new(1), Condvar::new())),
             link: Arc::new(Mutex::new(link)),
@@ -237,6 +241,9 @@ impl Host {
                     }
                 }
                 let snapshot = inner.engine.snapshot();
+                if inner.demo.is_none() {
+                    inner.diary.note(now, &snapshot);
+                }
                 let text = serde_json::to_string(&Published {
                     snapshot: &snapshot,
                     demo: inner.demo.as_ref().map(|d| DemoState {
@@ -292,7 +299,9 @@ impl Host {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.inner.lock().unwrap().keep_battle();
+        let mut inner = self.inner.lock().unwrap();
+        inner.keep_battle();
+        inner.diary.close();
     }
 
     pub fn picture(&self) -> Arc<Picture> {
@@ -336,6 +345,9 @@ impl Host {
                 }
                 done
             }
+            "battles" => Ok(inner.diary.list()),
+            "battle_load" => inner.diary.load(args["id"].as_str().unwrap_or("")).map(Value::String),
+            "battle_delete" => inner.diary.delete(args["id"].as_str().unwrap_or("")).map(|()| Value::Null),
             "reset_battle" => {
                 inner.engine.reset_battle();
                 if let Some(path) = inner.battle_path() {

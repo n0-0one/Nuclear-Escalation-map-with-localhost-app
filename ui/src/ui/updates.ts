@@ -5,7 +5,7 @@
 // without questions, and the app starts again by itself.
 
 import { computed, effect, signal, untracked } from "@preact/signals";
-import { isLive, snapshot } from "../store";
+import { isLive, liveSnapshot } from "../store";
 import { isDesktop, shell } from "../transport";
 
 export interface AppUpdate {
@@ -33,7 +33,7 @@ export const putOffUpdate = () => {
 };
 
 /** A real battle is going on: nothing that can wait gets in the way now. */
-export const fighting = computed(() => isLive.value && !snapshot.value?.demo);
+export const fighting = computed(() => liveSnapshot.value?.link === "battle" && !liveSnapshot.value.demo);
 /** In a battle only the small button at the top shows; the banner waits until it is over. */
 export const bannerShown = computed(() => {
   const update = appUpdate.value;

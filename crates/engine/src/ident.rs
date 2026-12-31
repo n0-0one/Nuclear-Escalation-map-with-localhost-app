@@ -31,6 +31,9 @@ use std::collections::HashMap;
 
 /// A ground icon must be seen this many times in one spot to count as fixed.
 const STATIC_HITS: u16 = 4;
+/// The same spot: a fixed unit is reported at exactly the same place every time.
+/// Vehicles in a column only ever pass, however many follow one another.
+const SAME_SPOT_M: f64 = 1.0;
 const CELL_M: f64 = 8.0;
 const MATCH_M: f64 = 30.0;
 /// Used when exact positions do not line up: "somewhere in that site".
@@ -38,6 +41,9 @@ const COARSE_MATCH_M: f64 = 160.0;
 const RUNWAY_MATCH_M: f64 = 700.0;
 /// How much the vehicle's nation counts, in units of matching ground units.
 const NATION_BONUS: u32 = 8;
+/// What has been certain stays unless something else fits clearly better: units
+/// die on both sides, and for a moment another bracket can seem to fit by a hair.
+const HOLD: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -272,6 +278,12 @@ impl Identifier {
         );
         let cell = self.cells.entry(key).or_insert((position, colour, 0));
         cell.1 = colour;
+        if cell.2 > 0 && cell.0.dist(position) > SAME_SPOT_M {
+            if cell.2 < STATIC_HITS {
+                (cell.0, cell.2) = (position, 1);
+            }
+            return;
+        }
         cell.2 = cell.2.saturating_add(1);
         if cell.2 == STATIC_HITS {
             self.dirty = true;
@@ -681,6 +693,7 @@ impl Identifier {
             .as_ref()
             .and_then(|id| level.variants.iter().position(|v| &v.id == id));
         let manual_era = manual.era.as_ref().and_then(|id| pack.era_index(id));
+        let sure = |c: Confidence| matches!(c, Confidence::Likely | Confidence::Confirmed);
         let era_allowed = |ei: usize| vehicle_rank.map_or(true, |rank| eras[ei].rank[1] >= rank);
         let mut ranked: Vec<(u32, u32, usize, u8, usize)> = Vec::new();
         for (vi, variant) in level.variants.iter().enumerate() {
@@ -705,11 +718,14 @@ impl Identifier {
                         continue;
                     }
                     let seen = score[vi][my as usize - 1][ei] + 5 * hud_votes[ei];
-                    let bonus = if diag.nation_team == Some(my) {
+                    let mut bonus = if diag.nation_team == Some(my) {
                         NATION_BONUS
                     } else {
                         0
                     };
+                    if sure(self.identity.side_conf) && (self.identity.variant, self.identity.team) == (Some(vi), Some(my)) {
+                        bonus += HOLD;
+                    }
                     ranked.push((seen + bonus, seen, vi, my, ei));
                 }
             }
@@ -808,6 +824,14 @@ impl Identifier {
             .collect();
         options.sort();
         options.dedup();
+        // the bracket that has been certain is still as good as the best one
+        let known = &self.identity;
+        let holds = sure(known.era_conf)
+            && (known.variant, known.team) == (Some(best.2), Some(best.3))
+            && same_side.iter().any(|c| Some(c.4) == known.era && top.saturating_sub(c.1) <= (top / 8).max(HOLD));
+        if let (true, Some(era)) = (holds, known.era) {
+            options = vec![era];
+        }
         let vehicle_era = vehicle_rank.and_then(|rank| {
             eras.iter()
                 .position(|e| rank >= e.rank[0] && rank <= e.rank[1])

@@ -13,6 +13,7 @@ unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
 export LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1 GTK_A11Y=none
 DATA=$HOME/.local/share/io.github.n0-0one.nuclear-thunder-live
 failed=0
+# (a process name is cut after fifteen letters; its command line would match this script too)
 ok() { echo "  ok    $1"; }
 bad() { echo "  FAIL  $1"; failed=1; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
@@ -31,7 +32,7 @@ check "the window came to life" 'grep -q "\"waiting\":false" "$DATA/start.json"'
 sleep 9; import -window root "$SHOTS/$NAME-window.png"
 colours=$(screen "$SHOTS/$NAME-window.png"); check "something is drawn ($colours colours)" '[ "$colours" -gt 10000 ]'
 check "it works in the usual way" 'grep -q "\"mode\":0" "$DATA/start.json"'
-pkill -f nuclear-thunder-live; wait $RUN 2>/dev/null; kill $WM $XVFB; unset DISPLAY
+pkill -x nuclear-thunder; sleep 1; wait $RUN 2>/dev/null; kill $WM $XVFB; unset DISPLAY
 
 # a report without any window
 "$APP" --report "tried by a script" >"$HERE/report.txt" 2>&1
@@ -54,7 +55,7 @@ if [ -n "$PHONE" ]; then
 else
   echo "  --    no local network here, so no phone"
 fi
-pkill -f nuclear-thunder-live; wait $TAB 2>/dev/null
+pkill -x nuclear-thunder; sleep 1; wait $TAB 2>/dev/null
 echo "  files it made: $(cd "$HOME" && find . -mindepth 1 -maxdepth 4 | grep -i nuclear | sort | tr '\n' ' ')"
 [ $failed = 0 ] || { echo "--- output"; tail -20 "$HERE/out.txt" "$HERE/report.txt" "$HERE/tab.txt" "$DATA/app.log" 2>/dev/null; }
 rm -rf "$HERE"

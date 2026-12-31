@@ -2,11 +2,13 @@
 // or the details of the site you clicked.
 
 import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { battles, deleteBattle, listBattles, openBattle, review, reviewProblem } from "../review";
+import { when } from "./Review";
 import { command } from "../transport";
-import { core, enemyTeam, eraIndex, focusOn, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, prefs, selected, setPref, siteName, siteStates, snapshot, variant, BUILDING_SLOT, type SiteState } from "../store";
+import { core, enemyTeam, eraIndex, focusOn, hoverAt, hovered, hoveredBuilding, hoveredCluster, hoveredConvoy, hoveredUnit, isLive, prefs, samBoard, selected, setPref, siteName, siteStates, snapshot, variant, watchingAgain, BUILDING_SLOT, type SiteState } from "../store";
 import type { Alert, Convoy, Cue, Site, Snapshot, Variant } from "../types";
-import { bearing, clock, km, oclock, weaponLabel } from "./format";
+import { bearing, br, clock, km, oclock, weaponLabel } from "./format";
 import { pictureCredit, BuildingPicture, buildingIcon, convoyMakeup, Icon, MapSymbol, TEAM_NAME, UnitPicture, unitGroups } from "./shared";
 
 const TABS = [["strike", "Strike"], ["defence", "Air defence"], ["convoys", "Convoys"], ["log", "Log"]] as const;
@@ -82,8 +84,24 @@ function Defence({ s, v }: { s: Snapshot; v: Variant }) {
     .map((site, si) => ({ site, si, state: states.get(si)! }))
     .filter(({ state }) => state && state.owner === enemy && state.total > 0 && state.alive < state.total)
     .sort((a, b) => a.state.alive / a.state.total - b.state.alive / b.state.total);
+  const board = samBoard.value;
   return (
     <>
+      <h3>Enemy SAM sites</h3>
+      <div class="board">
+        {board.map((row) => (
+          <button class={`sam ${row.state} ${selected.value === row.si ? "on" : ""}`} key={row.si} onClick={() => go(row.si, v)}>
+            <b>{row.name}</b>
+            <small>{row.kind}</small>
+            <span class="parts" title={`${row.radars.filter(Boolean).length} of ${row.radars.length} radars and ${row.launchers.filter(Boolean).length} of ${row.launchers.length} launchers left`}>
+              {row.radars.map((alive, i) => <i key={`r${i}`} class={`radar ${alive ? "" : "gone"}`} />)}
+              {row.launchers.map((alive, i) => <i key={`l${i}`} class={alive ? "" : "gone"} />)}
+            </span>
+            <em>{{ armed: row.seen ? "Seen now" : "Armed", blind: "No radar", gone: "Gone" }[row.state]}</em>
+          </button>
+        ))}
+      </div>
+      {board.length > 0 && <p class="hint">Orange: radars, red: launchers. Click a site and put your point of interest near it: the app then leads you from target to target, radars first, because they guide the missiles.</p>}
       <h3>Nearest live air defence</h3>
       {s.cues.length === 0 && <Empty>{s.player ? "No live enemy SAM site is known." : "Waiting for your position."}</Empty>}
       {s.cues.map((cue, i) => <CueRow key={cue.site} cue={cue} index={i} v={v} />)}
@@ -142,6 +160,31 @@ function Convoys({ s, v }: { s: Snapshot; v: Variant }) {
   );
 }
 
+/** The battles the app has kept, to look at again. */
+function Earlier() {
+  useEffect(() => void listBattles(), []);
+  const list = battles.value;
+  if (!list?.length) return null;
+  return (
+    <>
+      <h3>Earlier battles</h3>
+      <div class="list">
+        {list.map((b) => (
+          <div class={`line battle ${review.value?.battle.id === b.id ? "on" : ""}`} key={b.id}>
+            <button onClick={() => openBattle(b)}>
+              <b>{core.value?.levels.find((l) => l.id === b.level)?.name ?? b.level}</b>
+              <small>{when(b.unix)} · {Math.round(b.seconds / 60)} min{(() => { const era = core.value?.eras.find((e) => e.id === b.era); return era ? ` · BR ${br(era.br)}` : ""; })()}</small>
+            </button>
+            <button class="tool plain" aria-label="Delete this battle" title="Delete" onClick={() => deleteBattle(b)}>{Icon.close}</button>
+          </div>
+        ))}
+      </div>
+      {reviewProblem.value && <p class="hint strong">{reviewProblem.value}</p>}
+      <p class="hint">The app keeps your last twelve battles by itself. Click one to watch it again on the map.</p>
+    </>
+  );
+}
+
 function Log({ s, v }: { s: Snapshot; v: Variant }) {
   return (
     <>
@@ -183,6 +226,8 @@ function SiteDetail({ index, v }: { index: number; v: Variant }) {
   const site = v.sites[index];
   const c = core.value!;
   const live = isLive.value;
+  /** What is over cannot be marked any more. */
+  const now = live && !watchingAgain.value;
   const state = siteStates.value.get(index);
   const owner = state?.owner ?? site.team;
   const enemy = owner === enemyTeam.value;
@@ -244,7 +289,7 @@ function SiteDetail({ index, v }: { index: number; v: Variant }) {
                   </span>
                 )}
               </div>
-              {live && (
+              {now && (
                 <button class="mini" onClick={() => g.slots.forEach((slot) => mark(slot, g.destroyed < g.total))}>
                   {g.destroyed < g.total ? "Mark destroyed" : "Mark alive"}
                 </button>
@@ -271,7 +316,7 @@ function SiteDetail({ index, v }: { index: number; v: Variant }) {
                   </span>
                 )}
               </div>
-              {live && (
+              {now && (
                 <button class="mini" onClick={() => indexes.forEach((i) => mark(BUILDING_SLOT + i, !dead))}>{dead ? "Mark standing" : "Mark destroyed"}</button>
               )}
             </div>
@@ -279,14 +324,14 @@ function SiteDetail({ index, v }: { index: number; v: Variant }) {
         })}
         {groups.length === 0 && !(site.bld ?? []).length && <Empty>No units here in this BR bracket.</Empty>}
       </div>
-      {live && groups.length > 0 && (
+      {now && groups.length > 0 && (
         <div class="actions">
           <button onClick={() => mark(null, true)}>{site.cat === "ship" ? "Sunk" : "Whole site destroyed"}</button>
           <button onClick={() => mark(null, false)}>{site.cat === "ship" ? "Afloat" : "Whole site alive"}</button>
           <button onClick={() => mark(null, null)}>Clear my marks</button>
         </div>
       )}
-      {live && capturable && (
+      {now && capturable && (
         <>
           <h3>Who holds it</h3>
           <p class="hint">
@@ -340,11 +385,13 @@ export function Sidebar() {
             <p>Hover a site to see what is there. Click it for details.</p>
           </div>
         )}
+        {!live && s?.link !== "battle" && <Earlier />}
         {live && s.unknown_map && <p class="hint">This map is not in the app's data yet, so only what the game shows live is drawn. Check for new map data in Settings.</p>}
         {live && tab === "strike" && <Strike s={s} v={v} />}
         {live && tab === "defence" && <Defence s={s} v={v} />}
         {live && tab === "convoys" && <Convoys s={s} v={v} />}
         {live && tab === "log" && <Log s={s} v={v} />}
+        {live && tab === "log" && !s.demo && <Earlier />}
       </div>
     </aside>
   );

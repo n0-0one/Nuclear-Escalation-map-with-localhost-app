@@ -10,6 +10,8 @@ pub mod blackbox;
 pub mod colours;
 pub mod console;
 pub mod convoy;
+#[cfg(feature = "link")]
+pub mod diary;
 pub mod engine;
 pub mod feed;
 pub mod geo;

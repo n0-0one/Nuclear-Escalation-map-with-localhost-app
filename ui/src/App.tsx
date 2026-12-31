@@ -13,6 +13,8 @@ import { HoverCard, Sidebar } from "./ui/Sidebar";
 import { Safe } from "./ui/Safe";
 import { ShareDialog, shareOpen, watchShare } from "./ui/Share";
 import { ReportDialog, reportOpen } from "./ui/Report";
+import { ReviewBar } from "./ui/Review";
+import { closeReview, review } from "./review";
 import { guest, line } from "./remote";
 import { Pair } from "./Pair";
 import { Connect } from "./web/Connect";
@@ -40,7 +42,7 @@ function useAlertTone() {
       const fresh = now.some((id) => !known.has(id));
       known.clear();
       now.forEach((id) => known.add(id));
-      if (!fresh || !prefs.value.sound) return;
+      if (!fresh || !prefs.value.sound || review.peek()) return;
       try {
         audio ??= new AudioContext();
         const osc = audio.createOscillator(), gain = audio.createGain();
@@ -88,7 +90,8 @@ function useShortcuts() {
       const key = event.key.toLowerCase();
       if (key === "escape") {
         if (openPopover.value) openPopover.value = null;
-        else selected.value = null;
+        else if (selected.value !== null) selected.value = null;
+        else if (review.value) closeReview();
       } else if (key === "f") setPref({ follow: !prefs.value.follow });
       else if (key === "e") setPref({ enemyOnly: !prefs.value.enemyOnly });
       else if (key === "p") setPref({ rail: !prefs.value.rail });
@@ -132,7 +135,7 @@ export function App() {
       <Safe name="Messages"><ThreatChip /></Safe>
       <Safe name="Side panel"><Sidebar /></Safe>
       <Safe name="Card"><HoverCard /></Safe>
-      <Safe name="Readout"><Readout /></Safe>
+      <Safe name="Readout">{review.value ? <ReviewBar /> : <Readout />}</Safe>
       <div class="banners">
         {loadError.value && <div class="banner error material">{loadError.value}</div>}
         {line.value === "lost" && <div class="banner error material">The app does not answer. Is it still running{guest.value ? " on the PC, and is this device in the same Wi-Fi" : ""}? This page connects again by itself.</div>}

@@ -92,6 +92,19 @@ nav i { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px
 .row.unit { grid-template-columns: 58px 1fr auto; }
 .row.unit > button { grid-column: 3; grid-row: 1 / span 2; align-self: center; padding: 10px 14px; border-radius: 12px; background: var(--fill); font-size: 14px; font-weight: 600; }
 .row.unit.gone > b, .row.unit.gone > strong { color: var(--ink-3); text-decoration: line-through; }
+.body h3 { margin: 0; padding: 14px 6px 4px; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.row.sam { grid-template-columns: 1fr auto; }
+.row.sam > b { grid-column: 1; }
+.row.sam > b small { margin-left: 8px; font-size: 14px; font-weight: 400; color: var(--ink-3); }
+.row.sam > span { grid-column: 1; }
+.row.sam > .parts { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.row.sam.armed > span:last-child { color: #ff8a80; }
+.row.sam.blind > span:last-child { color: var(--orange); }
+.row.sam.gone > b { color: var(--ink-3); text-decoration: line-through; }
+.parts { display: flex; gap: 4px; }
+.parts i { width: 9px; height: 16px; border-radius: 3px; background: var(--red); }
+.parts i.radar { width: 14px; border-radius: 8px 8px 3px 3px; background: var(--orange); }
+.parts i.gone { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); opacity: 0.6; }
 .state { padding: 12px 8px; font-weight: 600; }
 .state.dead { color: var(--red); }
 .state em { margin-right: 10px; padding: 3px 9px; border-radius: 9px; font-size: 13px; color: #fff; }

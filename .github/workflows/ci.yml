@@ -191,7 +191,7 @@ jobs:
           - name: openSUSE, AppImage
             image: opensuse/tumbleweed:latest
             file: Nuclear-Thunder-Live-Linux.AppImage
-            setup: zypper -q -n install xorg-x11-server-Xvfb openbox dbus-1-x11 dbus-1-daemon ImageMagick curl python3 procps which Mesa-libGL1 Mesa-libEGL1 Mesa-dri libgbm1 fontconfig dejavu-fonts xdg-utils file gawk findutils >/dev/null
+            setup: zypper -q -n --ignore-unknown install xorg-x11-server-Xvfb openbox dbus-1 dbus-1-daemon dbus-1-tools ImageMagick curl python3 procps which Mesa-libGL1 Mesa-libEGL1 Mesa-dri libgbm1 fontconfig dejavu-fonts xdg-utils file gawk findutils >/dev/null
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
