@@ -29,6 +29,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run the engine against simulated battles on every map
         run: cargo test --release -p ntl-engine --features dev
+      - name: How well the engine recognises battles and destroyed targets
+        run: cargo run --release -p ntl-engine --example measure
       - name: Check the data pipeline code
         run: python -m py_compile pipeline/*.py
 
@@ -102,6 +104,114 @@ jobs:
       - name: Test the app's own parts (updates, windows, uninstalling)
         run: cargo test --release -p ntl-desktop --features custom-protocol -- --include-ignored
 
+  linux:
+    name: Linux build
+    # the oldest system the download has to run on decides which one it is built on
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Libraries for windows
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libssl-dev xdg-utils file
+      - name: Build the interface
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+      - name: Use the newest published map data, when there is any
+        run: |
+          if git fetch --depth 1 origin data-feed 2>/dev/null; then
+            git checkout FETCH_HEAD -- data
+            echo "Bundling data from the data-feed branch."
+          else
+            echo "No data-feed branch yet; bundling the data in this commit."
+          fi
+      - name: Build the AppImage and the package
+        working-directory: desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: npx --yes @tauri-apps/cli@2 build
+      - name: Collect the downloads
+        run: |
+          mkdir -p out
+          cp target/release/bundle/appimage/*.AppImage out/Nuclear-Thunder-Live-Linux.AppImage
+          cp target/release/bundle/deb/*.deb out/Nuclear-Thunder-Live-Linux.deb
+          (cd out && sha256sum Nuclear-Thunder-Live-Linux.AppImage Nuclear-Thunder-Live-Linux.deb > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuclear-thunder-live-linux
+          path: |
+            out/Nuclear-Thunder-Live-Linux.AppImage
+            out/Nuclear-Thunder-Live-Linux.deb
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Test the app's own parts (updates, windows, uninstalling)
+        run: cargo test --release -p ntl-desktop --features custom-protocol -- --include-ignored
+
+  # Nobody of us has all these systems at home: the finished downloads are used on each of them.
+  try-linux:
+    name: ${{ matrix.name }}
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04, AppImage
+            image: ubuntu:24.04
+            file: Nuclear-Thunder-Live-Linux.AppImage
+            setup: apt-get update -qq && apt-get install -y -qq xvfb openbox dbus-x11 imagemagick curl python3 procps libgl1 libegl1 libgles2 libgbm1 fontconfig fonts-dejavu-core file >/dev/null
+          - name: Ubuntu 22.04, package
+            image: ubuntu:22.04
+            file: Nuclear-Thunder-Live-Linux.deb
+            setup: apt-get update -qq && apt-get install -y -qq xvfb openbox dbus-x11 imagemagick curl python3 procps fonts-dejavu-core >/dev/null
+          - name: Debian 12, package
+            image: debian:12
+            file: Nuclear-Thunder-Live-Linux.deb
+            setup: apt-get update -qq && apt-get install -y -qq xvfb openbox dbus-x11 imagemagick curl python3 procps fonts-dejavu-core >/dev/null
+          - name: Fedora, AppImage
+            image: fedora:latest
+            file: Nuclear-Thunder-Live-Linux.AppImage
+            setup: dnf install -y -q xorg-x11-server-Xvfb openbox dbus-x11 dbus-daemon ImageMagick curl python3 procps-ng which mesa-libGL mesa-libEGL mesa-libGLES mesa-libgbm mesa-dri-drivers fontconfig dejavu-sans-fonts xdg-utils file findutils >/dev/null
+          - name: Arch and SteamOS, AppImage
+            image: archlinux:latest
+            file: Nuclear-Thunder-Live-Linux.AppImage
+            setup: pacman -Syu --noconfirm --needed xorg-server-xvfb openbox dbus imagemagick curl python procps-ng which mesa fontconfig ttf-dejavu xdg-utils file >/dev/null
+          - name: openSUSE, AppImage
+            image: opensuse/tumbleweed:latest
+            file: Nuclear-Thunder-Live-Linux.AppImage
+            setup: zypper -q -n install xorg-x11-server-Xvfb openbox dbus-1-x11 dbus-1-daemon ImageMagick curl python3 procps which Mesa-libGL1 Mesa-libEGL1 Mesa-dri libgbm1 fontconfig dejavu-fonts xdg-utils file gawk findutils >/dev/null
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuclear-thunder-live-linux
+          path: out
+      - name: Open it, use it, make a report, let a phone in
+        run: |
+          chmod +x out/*.AppImage
+          cat > inside.sh <<'EOF'
+          set -e
+          ${{ matrix.setup }}
+          app=out/${{ matrix.file }}
+          case $app in *.deb) apt-get install -y -qq ./$app >/dev/null; app=/usr/bin/nuclear-thunder-live;; esac
+          tools/try-linux.sh $app out/screenshots "$(echo "${{ matrix.name }}" | tr ' ,' '--')"
+          EOF
+          docker run --rm --shm-size=1g -v "$PWD:/app" -w /app ${{ matrix.image }} bash inside.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-screenshots ${{ matrix.name }}
+          path: out/screenshots
+          if-no-files-found: ignore
+
   # Every part uses the finished downloads on a fresh Windows, the way a person would.
   try:
     name: Windows, ${{ matrix.part }}
@@ -153,7 +263,7 @@ jobs:
     name: Publish the release
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
     runs-on: ubuntu-latest
-    needs: [engine, interface, build, try]
+    needs: [engine, interface, build, try, linux, try-linux]
     permissions:
       contents: write # publish a release
       id-token: write # sign the statement about how the downloads were built
@@ -164,8 +274,15 @@ jobs:
         with:
           name: nuclear-thunder-live-windows
           path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuclear-thunder-live-linux
+          path: linux
       - name: The files are the ones that were tested
-        run: cd out && sha256sum --check SHA256SUMS.txt
+        run: |
+          mv linux/Nuclear-* out/
+          cat linux/SHA256SUMS.txt >> out/SHA256SUMS.txt
+          cd out && sha256sum --check SHA256SUMS.txt
       - name: Release notes from the changelog
         run: node tools/release-notes.mjs "${{ inputs.release || github.ref_name }}" > out/NOTES.md && cat out/NOTES.md
       - name: Sign a statement that these downloads were built here from this source
@@ -174,6 +291,8 @@ jobs:
           subject-path: |
             out/Nuclear-Thunder-Live-Setup.exe
             out/Nuclear-Thunder-Live-Portable.zip
+            out/Nuclear-Thunder-Live-Linux.AppImage
+            out/Nuclear-Thunder-Live-Linux.deb
       - name: Publish the release
         uses: softprops/action-gh-release@v2
         with:
@@ -184,7 +303,14 @@ jobs:
           files: |
             out/Nuclear-Thunder-Live-Setup.exe
             out/Nuclear-Thunder-Live-Portable.zip
+            out/Nuclear-Thunder-Live-Linux.AppImage
+            out/Nuclear-Thunder-Live-Linux.deb
             out/SHA256SUMS.txt
+      - name: Say in plain words what each file is for
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release || github.ref_name }}
+        run: node tools/label-downloads.mjs
 
   # Everybody who has the version before gets this one through its Update button.
   released:

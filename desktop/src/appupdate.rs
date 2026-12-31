@@ -15,18 +15,24 @@
 //!   The running program is renamed to `.old` first (Windows allows that),
 //!   the old `data` folder to `data.old`; both are removed on the next start.
 //!   The `user-data` folder with settings and recordings is never touched.
+//! * On Linux an AppImage puts the new one in its own place and starts it; a
+//!   package is installed by the system's package manager, which asks for the
+//!   password (see `linux.rs`).
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use crate::linux;
 use tauri::Emitter;
 
 const OWNER: &str = "n0-0one";
 const REPO: &str = "Nuclear-Escalation-map-with-localhost-app";
 const INSTALLER: &str = "Nuclear-Thunder-Live-Setup.exe";
 const PORTABLE: &str = "Nuclear-Thunder-Live-Portable.zip";
+const APP_IMAGE: &str = "Nuclear-Thunder-Live-Linux.AppImage";
+const PACKAGE: &str = "Nuclear-Thunder-Live-Linux.deb";
 const SUMS: &str = "SHA256SUMS.txt";
 const MAX_INSTALLER: u64 = 300 * 1024 * 1024;
 
@@ -67,8 +73,11 @@ fn version(text: &str) -> Option<(u32, u32, u32)> {
 }
 
 /// The NSIS installer leaves an uninstaller next to the program; a copy
-/// unpacked from the portable ZIP has none.
+/// unpacked from the portable ZIP has none. (Linux has other kinds of copies.)
 pub fn is_portable() -> bool {
+    if cfg!(target_os = "linux") {
+        return false;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return true;
     };
@@ -235,7 +244,7 @@ pub fn open_path(target: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open").arg(target).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let result = std::process::Command::new("xdg-open").arg(target).spawn();
+    let result = linux::without_our_libraries(&mut std::process::Command::new("xdg-open")).arg(target).spawn();
     result
         .map(|_| ())
         .map_err(|e| format!("Could not open it ({e})."))
@@ -294,6 +303,9 @@ pub fn cleanup_previous(data_root: &Path) {
     let tried = std::fs::read_to_string(attempt_file(data_root)).unwrap_or_default();
     if version(&tried).is_some_and(|tried| Some(tried) <= version(&current_version())) {
         let _ = std::fs::remove_file(attempt_file(data_root)); // it worked
+    }
+    if cfg!(target_os = "linux") {
+        return;
     }
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -390,6 +402,25 @@ pub fn install(data_root: &Path, progress: &dyn Fn(u8)) -> Result<String, String
     let sums = String::from_utf8_lossy(&sums).to_string();
     let file = |name: &str| patiently(|| verified(&agent, &sums, name, &format!("{}{name}", release.files), progress));
     let version = release.tag.trim_start_matches('v');
+    if cfg!(target_os = "linux") {
+        match linux::this_copy() {
+            linux::Copy::AppImage(image) => {
+                linux::replace_image(&image, &file(APP_IMAGE)?)?;
+                let _ = std::fs::write(attempt_file(data_root), version);
+                linux::start(&image)?;
+            }
+            linux::Copy::Package => {
+                let path = download_dir().join(PACKAGE);
+                let bytes = file(PACKAGE)?;
+                std::fs::create_dir_all(download_dir()).and_then(|()| std::fs::write(&path, bytes)).map_err(|e| format!("The package could not be saved ({e})."))?;
+                linux::install_package(&path)?;
+                let _ = std::fs::write(attempt_file(data_root), version);
+                linux::start(&std::env::current_exe().map_err(|e| e.to_string())?)?;
+            }
+            linux::Copy::Loose => return Err("This copy was not installed from a release, so it cannot update itself.".into()),
+        }
+        return Ok("Updated. The new version is starting.".into());
+    }
     if is_portable() {
         let bytes = file(PORTABLE)?;
         let new_exe = update_portable(bytes)?;

@@ -8,8 +8,10 @@
 
 mod appupdate;
 mod firewall;
+mod linux;
 mod share;
 mod system;
+mod tab;
 mod uninstall;
 mod update;
 mod window;
@@ -140,6 +142,14 @@ fn places(app: &tauri::AppHandle, state: &App) -> Result<uninstall::Places, Stri
         profile.extend(paths.app_local_data_dir());
         profile.dedup();
     }
+    // The browser component of a Linux system names its folders after the program.
+    if cfg!(target_os = "linux") {
+        profile.extend(paths.app_cache_dir());
+        for base in [paths.data_dir(), paths.cache_dir(), paths.config_dir()].into_iter().flatten() {
+            profile.push(base.join(linux::PACKAGE));
+        }
+        profile.retain(|folder| *folder != state.data_root);
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let pins = std::env::var_os("APPDATA").map_or(Vec::new(), |dir| {
         let pinned = PathBuf::from(dir).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned");
@@ -153,6 +163,7 @@ fn places(app: &tauri::AppHandle, state: &App) -> Result<uninstall::Places, Stri
         profile,
         shortcuts,
         updates: appupdate::download_dir(),
+        linux: cfg!(target_os = "linux").then(linux::this_copy),
     })
 }
 
@@ -307,6 +318,9 @@ fn open_release_page(window: tauri::WebviewWindow, state: tauri::State<'_, App>)
 #[tauri::command(async)]
 fn alive(window: tauri::WebviewWindow, state: tauri::State<'_, App>) {
     state.windows.sign_of_life(window.label());
+    if cfg!(target_os = "linux") {
+        linux::alive(&state.data_root);
+    }
 }
 
 #[tauri::command(async)]
@@ -384,7 +398,7 @@ fn choose_pack(
 /// program, so the whole app lives in one folder. Installed copies (and a
 /// portable copy in a folder it cannot write to) use the usual AppData folder.
 fn portable_root() -> Option<PathBuf> {
-    if cfg!(debug_assertions) || !appupdate::is_portable() {
+    if cfg!(debug_assertions) || !appupdate::is_portable() || cfg!(target_os = "linux") {
         return None;
     }
     let dir = std::env::current_exe().ok()?.parent()?.join("user-data");
@@ -395,7 +409,142 @@ fn portable_root() -> Option<PathBuf> {
     Some(dir)
 }
 
+/// The app without its window: where its things are.
+struct Parts {
+    pack: Arc<Pack>,
+    pack_dir: PathBuf,
+    pack_source: &'static str,
+    /// Writable folder for downloaded data, settings and recordings.
+    data_root: PathBuf,
+    /// Everything stays in the program's own folder.
+    portable: bool,
+}
+
+impl Parts {
+    fn find(context: &tauri::Context) -> Result<Parts, String> {
+        let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default()).unwrap_or_default();
+        // Development runs keep the pack at the repository root.
+        let bundled = [resources.join("data"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data")]
+            .into_iter()
+            .find(|dir| dir.join("core.json").exists())
+            .ok_or("The app's map data is missing. Please reinstall.")?;
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let profile = if cfg!(target_os = "windows") {
+            std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default()
+        } else {
+            std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/share"))
+        };
+        let appdata = profile.join(&context.config().identifier);
+        let own_folder = portable_root();
+        let data_root = own_folder.clone().unwrap_or_else(|| appdata.clone());
+        let _ = std::fs::create_dir_all(&data_root);
+        appupdate::cleanup_previous(&data_root);
+        update::activate(&data_root);
+        // Moving from the installed version: bring the settings along once.
+        if own_folder.is_some() && !data_root.join("settings.json").exists() {
+            let _ = std::fs::copy(appdata.join("settings.json"), data_root.join("settings.json"));
+        }
+        let (pack, pack_dir, pack_source) = choose_pack(&bundled, &data_root)?;
+        Ok(Parts { pack, pack_dir, pack_source, data_root, portable: own_folder.is_some() })
+    }
+
+    /// Starts following the game.
+    fn start(&self, on_snapshot: impl Fn(&str) + Send + 'static) -> (Host, Reporter) {
+        let root = &self.data_root;
+        let host = Host::start(self.pack.clone(), Some(root.join("settings.json")), Some(root.join("recordings")), None, on_snapshot);
+        let (portable, source, about_root) = (self.portable, self.pack_source, root.clone());
+        let home = std::env::var_os(if cfg!(target_os = "windows") { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+        let folders = home.iter().flat_map(|h| [h.join("Downloads"), h.join("Desktop")]).filter(|f| f.is_dir()).chain([root.join("reports")]).collect();
+        let reporter = Reporter {
+            host: host.clone(),
+            folders,
+            about: Box::new(move || system::about(portable, &about_root, source)),
+            files: vec![root.join("problems.log"), root.join("app.log"), root.join("start.json")],
+        };
+        (host, reporter)
+    }
+}
+
+struct Program {
+    context: tauri::Context,
+    parts: Parts,
+}
+
+const HELP: &str = "Nuclear Thunder Live - live map for War Thunder's Nuclear Escalation
+
+  --browser         no window: open the map in a tab of your browser
+  --safe            Linux: start in a safer way if the window stays white or crashes
+  --window          Linux: forget that and start as usual
+  --report [text]   write a problem report into your Downloads folder, without opening anything
+  --version         say which version this is";
+
+/// A problem report without any window, for when none opens.
+fn report(parts: &Parts, text: &str) {
+    let (host, reporter) = parts.start(|_| {});
+    // a moment to look at the game, if it runs
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    match reporter.save_plain(if text.is_empty() { "Made with --report." } else { text }) {
+        Ok(done) => {
+            println!("The report is here: {}", done["path"].as_str().unwrap_or(""));
+            println!("Drag it into a new issue: https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/issues/new?template=problem.yml");
+            let _ = appupdate::show_file(Path::new(done["path"].as_str().unwrap_or("")));
+        }
+        Err(problem) => eprintln!("{problem}"),
+    }
+    host.stop();
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |name: &str| args.iter().any(|a| a == name);
+    if has("--version") {
+        return println!("{}", env!("CARGO_PKG_VERSION"));
+    }
+    if has("--help") || has("-h") {
+        return println!("{HELP}");
+    }
+    let context = tauri::generate_context!();
+    let parts = match Parts::find(&context) {
+        Ok(parts) => parts,
+        Err(problem) => panic!("{problem}"),
+    };
+    if let Some(at) = args.iter().position(|a| a == "--report") {
+        return report(&parts, &args[at + 1..].join(" "));
+    }
+    let program = Program { context, parts };
+    if has("--browser") {
+        return tab::run(program);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let root = &program.parts.data_root;
+        if has("--window") {
+            linux::forget(root);
+        }
+        let screen = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|n| std::env::var_os(n).is_some_and(|v| !v.is_empty()));
+        if !screen || linux::prepare(root, has("--safe")) == linux::TAB_ONLY {
+            return tab::run(program);
+        }
+    }
+    if let Err(problem) = window(program) {
+        eprintln!("The app window could not be created: {problem}");
+        #[cfg(target_os = "linux")]
+        {
+            // the browser component is missing or broken: the user's own browser can do it too
+            let context = tauri::generate_context!();
+            if let Ok(parts) = Parts::find(&context) {
+                return tab::run(Program { context, parts });
+            }
+        }
+        std::process::exit(1);
+    }
+}
+
+/// The app in its own window.
+fn window(program: Program) -> tauri::Result<()> {
+    let Program { context, parts } = program;
+    let opened = std::time::Instant::now();
+    let root = parts.data_root.clone();
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("pack", |context, request, responder| {
             let pack_dir = context.app_handle().try_state::<App>().map(|state| state.pack_dir.clone());
@@ -407,60 +556,27 @@ fn main() {
                 });
             });
         })
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
-            let resources = app.path().resource_dir()?;
-            // Development runs keep the pack at the repository root.
-            let bundled = [
-                resources.join("data"),
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data"),
-            ]
-            .into_iter()
-            .find(|dir| dir.join("core.json").exists())
-            .ok_or("The app's map data is missing. Please reinstall.")?;
-            let appdata = app.path().app_data_dir()?;
-            let portable = portable_root();
-            let data_root = portable.clone().unwrap_or_else(|| appdata.clone());
-            let _ = std::fs::create_dir_all(&data_root);
-            appupdate::cleanup_previous(&data_root);
-            update::activate(&data_root);
-            // Moving from the installed version: bring the settings along once.
-            if portable.is_some() && !data_root.join("settings.json").exists() {
-                let _ = std::fs::copy(
-                    appdata.join("settings.json"),
-                    data_root.join("settings.json"),
-                );
-            }
-            let webview_dir = portable.as_ref().map(|root| root.join("webview"));
-            let (pack, pack_dir, pack_source) = choose_pack(&bundled, &data_root)?;
             let emitter = handle.clone();
-            let host = Host::start(
-                pack,
-                Some(data_root.join("settings.json")),
-                Some(data_root.join("recordings")),
-                None,
-                move |snapshot| {
-                    let _ = emitter.emit("snapshot", snapshot);
-                },
-            );
+            let (host, mut reporter) = parts.start(move |snapshot| {
+                let _ = emitter.emit("snapshot", snapshot);
+            });
+            // where the system says that downloads go
+            reporter.folders.splice(0..0, app.path().download_dir());
             // Test hook: start in the demo battle (used by the automated start-up check).
             if let Ok(level) = std::env::var("NTL_DEMO") {
                 let _ = host.command("demo_start", json!({ "level": level, "speed": 10.0 }));
             }
-            let (paths, root) = (app.path(), data_root.clone());
-            let is_portable = portable.is_some();
-            let reporter = Reporter {
-                host: host.clone(),
-                folders: [paths.download_dir().ok(), paths.desktop_dir().ok(), Some(data_root.join("reports"))].into_iter().flatten().collect(),
-                about: Box::new(move || system::about(is_portable, &root, pack_source)),
-                files: vec![data_root.join("problems.log"), data_root.join("app.log")],
-            };
-            let doors = share::start(&handle, host.clone(), &pack_dir, &data_root, reporter);
+            let Parts { pack_dir, data_root, portable, pack_source, .. } = parts;
+            let assets = handle.clone();
+            let files = Box::new(move |name: &str| assets.asset_resolver().get(name.to_string()).map(|asset| (asset.bytes, asset.mime_type)));
+            let doors = share::start(files, host.clone(), &pack_dir, &data_root, reporter);
             app.manage(App {
                 host,
                 doors,
-                windows: Windows::new(webview_dir, &data_root),
-                portable: portable.is_some(),
+                windows: Windows::new(portable.then(|| data_root.join("webview")), &data_root),
+                portable,
                 pack_dir: pack_dir.clone(),
                 data_root: data_root.clone(),
                 pack_source,
@@ -474,11 +590,12 @@ fn main() {
             appupdate::watch(handle, pack_dir, data_root);
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(move |window, event| {
             // Closing the main window ends the app, mini map included.
             let Some(state) = window.app_handle().try_state::<App>() else { return };
             match event {
                 tauri::WindowEvent::Destroyed if state.windows.is_main(window.label()) => {
+                    linux::closed(&root, opened.elapsed());
                     state.doors.stop();
                     state.host.stop();
                     window.app_handle().exit(0);
@@ -507,6 +624,5 @@ fn main() {
             recent_problems,
             open_folder
         ])
-        .run(tauri::generate_context!())
-        .expect("the app window could not be created");
+        .run(context)
 }

@@ -10,6 +10,7 @@
 //!   app's own are deleted, and the folder itself only when it is empty.
 
 use crate::firewall;
+use crate::linux::{self, Copy};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -45,6 +46,8 @@ pub struct Places {
     pub pins: Vec<PathBuf>,
     /// Installers downloaded by the updater.
     pub updates: PathBuf,
+    /// How the app came onto a Linux computer.
+    pub linux: Option<Copy>,
 }
 
 /// Shortcuts in this folder that start this program.
@@ -130,14 +133,19 @@ pub fn plan(places: &Places) -> Vec<Item> {
             });
         }
     };
-    if places.portable {
-        add("The program", &places.exe, None);
-        for file in places.portable_files() {
-            let what = if file.is_dir() { "Map data" } else { "A file that came with it" };
-            add(what, &file, None);
+    match &places.linux {
+        Some(Copy::AppImage(file)) => add("The program and its map data", file, None),
+        // the package manager knows its files; the password is asked for
+        Some(Copy::Package) => add("The installed package (the system asks for your password)", Path::new("/usr/lib/Nuclear Thunder Live"), None),
+        Some(Copy::Loose) => {}
+        None if places.portable => {
+            add("The program", &places.exe, None);
+            for file in places.portable_files() {
+                let what = if file.is_dir() { "Map data" } else { "A file that came with it" };
+                add(what, &file, None);
+            }
         }
-    } else {
-        add("The program and its map data", places.program(), None);
+        None => add("The program and its map data", places.program(), None),
     }
     let recordings = places.data.join("recordings");
     add(RECORDINGS, &recordings, None);
@@ -155,7 +163,7 @@ pub fn plan(places: &Places) -> Vec<Item> {
     if firewall::has_entry() {
         items.push(Item { what: "Its entry in Windows' firewall, for phones (Windows will ask you)", path: "Windows Defender Firewall".into(), bytes: 0, files: 0 });
     }
-    if !places.portable {
+    if !places.portable && places.linux.is_none() {
         items.push(Item {
             what: "Its entry in Windows' list of installed apps",
             path: format!(r"{PUBLISHER_KEY}\{PRODUCT}"),
@@ -171,6 +179,18 @@ pub fn run(places: &Places) -> Result<(), String> {
     static ASKED: AtomicBool = AtomicBool::new(false);
     if firewall::has_entry() && firewall::forget().is_err() && !ASKED.swap(true, Relaxed) {
         return Err("The app's entry in Windows' firewall can only be removed when you answer Yes to Windows. Nothing has been deleted yet. Press the button again to retry, or to delete everything else and leave that entry.".into());
+    }
+    if let Some(copy) = &places.linux {
+        // First what can fail: without the password nothing is deleted at all.
+        match copy {
+            Copy::AppImage(file) => std::fs::remove_file(file).map_err(|e| format!("The program could not be deleted ({e}). Nothing else was."))?,
+            Copy::Package => linux::remove_package()?,
+            Copy::Loose => return Err("This copy was not installed from a release. Delete its folder yourself.".into()),
+        }
+        for folder in places.profile.iter().chain([&places.data, &places.updates]) {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+        return Ok(());
     }
     // First what can fail: it waits for the app to close, so nothing is lost if it does.
     finish(places)?;
@@ -282,6 +302,7 @@ mod tests {
             shortcuts: Vec::new(),
             pins: Vec::new(),
             updates: root.join("Temp/updates"),
+            linux: None,
         };
         std::fs::create_dir_all(places.profile[1].join("EBWebView")).unwrap();
         (root, places)
@@ -337,6 +358,23 @@ mod tests {
         std::fs::write(folder.join("Nuclear Thunder Live.lnk"), link(r"D:\another copy\Nuclear-Thunder-Live.exe")).unwrap();
         assert_eq!(shortcuts_to(program, &folder), [folder.join("Map.lnk")]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_app_image_goes_with_everything_it_wrote_and_nothing_else() {
+        let (root, mut places) = scene("image");
+        let image = root.join("Downloads/App.AppImage");
+        std::fs::create_dir_all(root.join("Downloads")).unwrap();
+        std::fs::write(&image, "program").unwrap();
+        std::fs::write(root.join("Downloads/holiday.jpg"), "mine").unwrap();
+        places.portable = false;
+        places.linux = Some(Copy::AppImage(image.clone()));
+        let items = plan(&places);
+        assert!(items.iter().any(|i| i.path == image.display().to_string()) && !items.iter().any(|i| i.what.contains("Windows")));
+        run(&places).unwrap();
+        assert!(!image.exists() && !places.data.exists() && !places.profile[1].exists());
+        assert!(root.join("Downloads/holiday.jpg").exists() && places.exe.exists(), "nothing else is touched");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -24,6 +24,9 @@ sha2 = "0.10"
 # Unpacking the portable ZIP when the portable copy updates itself.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 # To learn when the browser component behind a window has ended, and to show a new
 # window without taking the focus from the game (the versions Tauri uses).
 [target.'cfg(windows)'.dependencies]

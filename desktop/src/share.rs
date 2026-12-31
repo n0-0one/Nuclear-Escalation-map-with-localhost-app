@@ -4,17 +4,15 @@
 use crate::firewall;
 use ntl_engine::host::Host;
 use ntl_engine::report::Reporter;
-use ntl_engine::serve::{Around, Doors, Memory};
+use ntl_engine::serve::{Around, Doors, Files, Memory};
 use std::path::Path;
-use tauri::{AppHandle, Runtime};
 
 const FILE: &str = "share.json";
 
-pub fn start<R: Runtime>(app: &AppHandle<R>, host: Host, pack_dir: &Path, data_root: &Path, reporter: Reporter) -> Doors {
+/// `files` hands out the interface that is built into the program.
+pub fn start(files: Files, host: Host, pack_dir: &Path, data_root: &Path, reporter: Reporter) -> Doors {
     let file = data_root.join(FILE);
     let memory: Memory = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-    let app = app.clone();
-    let files = Box::new(move |name: &str| app.asset_resolver().get(name.to_string()).map(|asset| (asset.bytes, asset.mime_type)));
     let around = Around {
         prepare: Box::new(firewall::prepare),
         remember: Box::new(move |memory| {

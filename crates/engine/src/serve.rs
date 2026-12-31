@@ -35,7 +35,7 @@ const WRONG_CODES: u32 = 8;
 /// What another device may ask the engine to do.
 const GUEST_COMMANDS: [&str; 2] = ["mark", "capture"];
 
-type Files = Box<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
+pub type Files = Box<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
 
 /// One way to reach this computer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -124,6 +124,8 @@ struct Shared {
     code: Mutex<(String, u32)>,
     devices: Mutex<Vec<Seen>>,
     board: Mutex<Board>,
+    /// When a page last asked for something.
+    asked: Mutex<Instant>,
     around: Around,
     hint: Mutex<Option<String>>,
     /// The open port, and whether it is open to the network.
@@ -163,6 +165,7 @@ impl Doors {
             code: Mutex::new((random(6, true), 0)),
             devices: Mutex::new(Vec::new()),
             board: Mutex::new(Board::default()),
+            asked: Mutex::new(Instant::now()),
             around,
             hint: Mutex::new(None),
             listening: Mutex::new(None),
@@ -269,6 +272,11 @@ impl Doors {
         *self.0.code.lock().unwrap() = (random(6, true), 0);
         self.0.devices.lock().unwrap().clear();
         key
+    }
+
+    /// How long no page has asked for anything.
+    pub fn quiet_for(&self) -> Duration {
+        self.0.asked.lock().unwrap().elapsed()
     }
 
     pub fn port(&self) -> Option<u16> {
@@ -523,6 +531,7 @@ impl Doors {
             }
             self.note_device(ip, request);
         }
+        *self.0.asked.lock().unwrap() = Instant::now();
         let since = || {
             let same_run = request.query("run") == Some(self.0.run.as_str());
             request.query("since").and_then(|s| s.parse::<u64>().ok()).filter(|_| same_run).unwrap_or(0)
