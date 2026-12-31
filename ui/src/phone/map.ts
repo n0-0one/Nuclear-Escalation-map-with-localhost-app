@@ -61,7 +61,9 @@ export function startMap(host: HTMLElement): () => void {
     try {
       await image.decode();
     } catch {
+      // lost on the way: once more in a moment, the other one in case this one does not exist
       if (shown === wanted) shown = "";
+      setTimeout(() => !shown && level.peek() === l && usePicture(l, !big), 2500);
       return;
     }
     if (shown !== wanted) return;

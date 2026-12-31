@@ -23,10 +23,21 @@ const packBase = (() => {
 
 export const packUrl = (path: string) => packBase + path;
 
+/** A phone's Wi-Fi drops out now and then: what got lost on the way is asked for again. */
 export async function packJson<T>(path: string): Promise<T> {
-  const response = await fetch(packUrl(path));
-  if (!response.ok) throw new Error(`${path}: ${response.status}`);
-  return response.json();
+  for (let pause = 400; ; pause *= 2) {
+    let status: number;
+    try {
+      const response = await fetch(packUrl(path));
+      if (response.ok) return await response.json();
+      status = response.status;
+    } catch (error) {
+      if (pause > 10_000) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      continue;
+    }
+    throw new Error(`${path}: ${status}`);
+  }
 }
 
 export async function command<T = unknown>(cmd: string, args: unknown = {}): Promise<T> {

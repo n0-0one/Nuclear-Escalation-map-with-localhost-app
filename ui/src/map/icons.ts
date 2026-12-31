@@ -51,7 +51,7 @@ export function loadIcons() {
       icons = value;
       iconVersion.value = iconVersion.peek() + 1;
     })
-    .catch(() => {});
+    .catch(() => setTimeout(loadIcons, 3000));
 }
 
 /** SVG source of a symbol, or null when the style has no such symbol. */

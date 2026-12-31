@@ -353,9 +353,16 @@ let started = false;
 export function start(news: (onSnapshot: (s: Snapshot) => void) => unknown = subscribe) {
   if (started) return;
   started = true;
-  packJson<Core>("core.json")
-    .then((c) => (core.value = c))
-    .catch((e) => (loadError.value = `The map data could not be loaded (${e.message}).`));
+  const loadCore = () => packJson<Core>("core.json").then(
+    (c) => {
+      core.value = c;
+      loadError.value = null;
+    },
+    (e) => {
+      loadError.value = `The map data could not be loaded (${e.message}). Trying again…`;
+      setTimeout(loadCore, 3000);
+    });
+  loadCore();
   packJson<Manifest>("manifest.json").then((m) => (manifest.value = m)).catch(() => {});
   news((s) => {
     liveSnapshot.value = s;
