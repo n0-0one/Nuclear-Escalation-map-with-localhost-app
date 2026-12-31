@@ -21,6 +21,8 @@
 
 ![The whole map during a battle](docs/screenshot.webp)
 
+![The same battle on a phone: the map with the target guide, what is left of the enemy's SAM sites, and the details of one of them](docs/phone.webp)
+
 ## Download
 
 | You have | Take this from the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest) |

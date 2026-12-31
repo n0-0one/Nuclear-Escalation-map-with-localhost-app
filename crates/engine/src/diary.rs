@@ -13,7 +13,7 @@ use crate::lite;
 use flate2::write::{DeflateDecoder, DeflateEncoder};
 use flate2::Compression;
 use serde_json::{json, Value};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const EVERY_S: f64 = 1.9;
@@ -58,21 +58,71 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The blocks of a file that are complete, unpacked.
-fn read(path: &Path) -> std::io::Result<String> {
-    let bytes = std::fs::read(path)?;
-    let (mut text, mut at) = (String::new(), 0);
-    while let Some(head) = bytes.get(at..at + 4) {
-        let length = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let Some(block) = bytes.get(at + 4..at + 4 + length) else { break };
-        let mut out = DeflateDecoder::new(Vec::new());
-        if out.write_all(block).is_err() {
+fn unpack(block: &[u8]) -> Option<String> {
+    let mut out = DeflateDecoder::new(Vec::new());
+    out.write_all(block).ok()?;
+    Some(String::from_utf8_lossy(&out.finish().ok()?).into_owned())
+}
+
+/// Where the complete blocks of a file are, without reading them.
+fn blocks(file: &mut std::fs::File) -> std::io::Result<Vec<(u64, usize)>> {
+    let size = file.metadata()?.len();
+    let (mut found, mut at) = (Vec::new(), 0u64);
+    while at + 4 <= size {
+        let mut head = [0; 4];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head)?;
+        let length = u64::from(u32::from_le_bytes(head));
+        if at + 4 + length > size {
             break;
         }
-        text.push_str(&String::from_utf8_lossy(&out.finish()?));
+        found.push((at + 4, length as usize));
         at += 4 + length;
     }
-    Ok(text)
+    Ok(found)
+}
+
+fn block(file: &mut std::fs::File, (at, length): (u64, usize)) -> Option<String> {
+    let mut bytes = vec![0; length];
+    file.seek(SeekFrom::Start(at)).ok()?;
+    file.read_exact(&mut bytes).ok()?;
+    unpack(&bytes)
+}
+
+/// All battles in this folder, the newest first, except the one that is going on.
+/// Only the ends of the files are read: there can be megabytes between them.
+pub fn list(dir: &Path, going_on: Option<&Path>) -> Value {
+    files(dir)
+        .into_iter()
+        .filter(|p| Some(p.as_path()) != going_on)
+        .filter_map(|path| {
+            let mut file = std::fs::File::open(&path).ok()?;
+            let all = blocks(&mut file).ok()?;
+            let mut head: Value = serde_json::from_str(block(&mut file, *all.first()?)?.lines().next()?).ok()?;
+            let last: Value = serde_json::from_str(block(&mut file, *all.last()?)?.lines().next_back()?).ok()?;
+            head["id"] = json!(path.file_name()?.to_str()?);
+            head["seconds"] = last["t"].clone();
+            head["bytes"] = json!(file.metadata().ok()?.len());
+            Some(head)
+        })
+        .collect()
+}
+
+fn file(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    let plain = id.ends_with(&format!(".{ENDING}")) && !id.contains(['/', '\\', ':']) && !id.contains("..");
+    let path = dir.join(id);
+    if plain && path.is_file() { Ok(path) } else { Err("There is no such battle.".into()) }
+}
+
+/// A whole battle: its first line, then one line per moment.
+pub fn load(dir: &Path, id: &str) -> Result<String, String> {
+    let mut file = std::fs::File::open(file(dir, id)?).map_err(|e| e.to_string())?;
+    let all = blocks(&mut file).map_err(|e| e.to_string())?;
+    Ok(all.into_iter().map_while(|b| block(&mut file, b)).collect())
+}
+
+pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
+    std::fs::remove_file(file(dir, id)?).map_err(|e| e.to_string())
 }
 
 impl Diary {
@@ -136,39 +186,9 @@ impl Diary {
         }
     }
 
-    /// All battles that are kept, the newest first.
-    pub fn list(&self) -> Value {
-        let Some(dir) = &self.dir else { return json!([]) };
-        let going_on = self.open.as_ref().map(|o| &o.path);
-        files(dir)
-            .into_iter()
-            .filter(|p| Some(p) != going_on)
-            .filter_map(|path| {
-                let text = read(&path).ok()?;
-                let mut lines = text.lines();
-                let mut head: Value = serde_json::from_str(lines.next()?).ok()?;
-                let last: Value = serde_json::from_str(lines.next_back()?).ok()?;
-                head["id"] = json!(path.file_name()?.to_str()?);
-                head["seconds"] = last["t"].clone();
-                head["bytes"] = json!(std::fs::metadata(&path).ok()?.len());
-                Some(head)
-            })
-            .collect()
-    }
-
-    fn file(&self, id: &str) -> Result<PathBuf, String> {
-        let plain = id.ends_with(&format!(".{ENDING}")) && !id.contains(['/', '\\', ':']) && !id.contains("..");
-        let path = self.dir.as_ref().filter(|_| plain).ok_or("There is no such battle.")?.join(id);
-        path.is_file().then_some(path).ok_or_else(|| "There is no such battle.".into())
-    }
-
-    /// A whole battle: its first line, then one line per moment.
-    pub fn load(&self, id: &str) -> Result<String, String> {
-        read(&self.file(id)?).map_err(|e| e.to_string())
-    }
-
-    pub fn delete(&self, id: &str) -> Result<(), String> {
-        std::fs::remove_file(self.file(id)?).map_err(|e| e.to_string())
+    /// Where the battles are, and the file of the one that is going on.
+    pub fn place(&self) -> Option<(PathBuf, Option<PathBuf>)> {
+        Some((self.dir.clone()?, self.open.as_ref().map(|o| o.path.clone())))
     }
 }
 
@@ -217,17 +237,17 @@ mod tests {
         let end = play(&mut diary, 0, 100.0, 600.0);
         play(&mut diary, 1, 800.0, 40.0); // only a visit
         play(&mut diary, 2, 900.0, 200.0); // still going on
-        let list = diary.list();
+        let list = super::list(&dir, diary.place().unwrap().1.as_deref());
         assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
         diary.close();
-        let list = diary.list();
+        let list = super::list(&dir, diary.place().unwrap().1.as_deref());
         assert_eq!(list.as_array().unwrap().len(), 2, "{list}");
         let first = list.as_array().unwrap().iter().find(|b| b["level"] == pack.levels[0].id.as_str()).unwrap();
         println!("ten minutes take {} bytes", first["bytes"]);
         assert!((first["seconds"].as_f64().unwrap() - 598.0).abs() < 6.0 && first["bytes"].as_u64().unwrap() < 600_000, "{first}");
 
         // put together again it ends the way it ended
-        let text = diary.load(first["id"].as_str().unwrap()).unwrap();
+        let text = load(&dir, first["id"].as_str().unwrap()).unwrap();
         let mut last = std::collections::HashMap::new();
         for line in text.lines().skip(1) {
             let line: Value = serde_json::from_str(line).unwrap();
@@ -242,12 +262,12 @@ mod tests {
         let path = dir.join(first["id"].as_str().unwrap());
         let bytes = std::fs::read(&path).unwrap();
         std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
-        assert!(diary.load(first["id"].as_str().unwrap()).unwrap().lines().count() > 50);
+        assert!(load(&dir, first["id"].as_str().unwrap()).unwrap().lines().count() > 50);
         for bad in ["../secret.ntb", "/etc/passwd", "x.txt", "c:\\x.ntb", "missing.ntb"] {
-            assert!(diary.load(bad).is_err(), "{bad}");
+            assert!(load(&dir, bad).is_err(), "{bad}");
         }
-        diary.delete(first["id"].as_str().unwrap()).unwrap();
-        assert_eq!(diary.list().as_array().unwrap().len(), 1);
+        delete(&dir, first["id"].as_str().unwrap()).unwrap();
+        assert_eq!(super::list(&dir, diary.place().unwrap().1.as_deref()).as_array().unwrap().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

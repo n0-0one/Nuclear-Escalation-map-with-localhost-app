@@ -4,7 +4,7 @@
 
 use crate::blackbox::BlackBox;
 use crate::console;
-use crate::diary::Diary;
+use crate::diary::{self, Diary};
 use crate::engine::{Engine, Settings};
 use crate::keep::Kept;
 use crate::link::Link;
@@ -345,9 +345,17 @@ impl Host {
                 }
                 done
             }
-            "battles" => Ok(inner.diary.list()),
-            "battle_load" => inner.diary.load(args["id"].as_str().unwrap_or("")).map(Value::String),
-            "battle_delete" => inner.diary.delete(args["id"].as_str().unwrap_or("")).map(|()| Value::Null),
+            "battles" | "battle_load" | "battle_delete" => {
+                let place = inner.diary.place();
+                drop(guard); // the battle that is going on does not wait for the old ones
+                let Some((dir, going_on)) = place else { return Ok(json!([])) };
+                let id = args["id"].as_str().unwrap_or("");
+                match name {
+                    "battles" => Ok(diary::list(&dir, going_on.as_deref())),
+                    "battle_load" => diary::load(&dir, id).map(Value::String),
+                    _ => diary::delete(&dir, id).map(|()| Value::Null),
+                }
+            }
             "reset_battle" => {
                 inner.engine.reset_battle();
                 if let Some(path) = inner.battle_path() {
