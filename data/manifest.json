@@ -56,8 +56,8 @@
    "bytes": 2804658
   },
   "levels/archipelago.json": {
-   "sha256": "890d44e92c7963a22f0a4a1e52822b20b7bb527c9e2a69b3a9c86955f402fc24",
-   "bytes": 298165
+   "sha256": "8dd04777fa561af5c1bf48c0b100c2d10e88af1512948368aebadcec7e47883a",
+   "bytes": 298204
   },
   "levels/archipelago.lines.json": {
    "sha256": "9e635ce4e5bc4235e7f6ffb662aa8f163c9f6b5379d38a4b61aece320c70e688",
@@ -66,6 +66,10 @@
   "levels/archipelago.roads.json": {
    "sha256": "f38ddb137da7dcdd839adfcd4561f5a523d0df1ebe81d79ba1087badc3bd5f75",
    "bytes": 368909
+  },
+  "levels/archipelago.small.webp": {
+   "sha256": "da043b9c3511454a3d0d294126b67c265bb424c57070bb1eecd3b0b35488822e",
+   "bytes": 397778
   },
   "levels/archipelago.webp": {
    "sha256": "1301f39a19926936136b7103d10d266eaef469f86510d4b4180bb636ee5092e2",
@@ -80,8 +84,8 @@
    "bytes": 3237768
   },
   "levels/kamchatka.json": {
-   "sha256": "cd4fdfb83652df26071a6c4273fd77397797bf76ed8cf54e211dcc890ac0d62b",
-   "bytes": 273178
+   "sha256": "107598cfb066ffbb9a8630273b06c8e9f0a2af520521a2fa0e9ac4d532ae9388",
+   "bytes": 273215
   },
   "levels/kamchatka.lines.json": {
    "sha256": "8474ce85b0af6d2c5feb7c30b52c04115f521a435f9ead2297f2f3143b49cf00",
@@ -90,6 +94,10 @@
   "levels/kamchatka.roads.json": {
    "sha256": "bf716242ecc1072a5e878911ec3b50efaa4c573517b0e8213977244ecc3c8b04",
    "bytes": 237580
+  },
+  "levels/kamchatka.small.webp": {
+   "sha256": "fc337a4a49900d6be0884ab260716c9aef62b73f2226a6d33fd7d186a2bd5833",
+   "bytes": 439326
   },
   "levels/kamchatka.webp": {
    "sha256": "53f832607a424c4d2ce6d2cb15133ded3a315e1c6862bb83649bf1b8693c3223",
@@ -104,8 +112,8 @@
    "bytes": 4036834
   },
   "levels/northern_islands.json": {
-   "sha256": "fc9e26bbcd84a4f4127a6964d667a3f942c72eaaedddf275161aa17809c5f26e",
-   "bytes": 329177
+   "sha256": "62917c1e424d31f60e8d3002087352243ecce7a7ab37eb389cad55ba5c4aa0f5",
+   "bytes": 329221
   },
   "levels/northern_islands.lines.json": {
    "sha256": "3542a4002a858a0d6bb138bcb293039f878beac3617d40565ca546eb8be191c2",
@@ -114,6 +122,10 @@
   "levels/northern_islands.roads.json": {
    "sha256": "5f5f1ebfcd1be87b6b541164438860a8e3aac9e2c19e9e2ed4dba6ee54793a59",
    "bytes": 293190
+  },
+  "levels/northern_islands.small.webp": {
+   "sha256": "9499887b412d8223cf6daa177ddb45e3970544bbe5e8ef2cf118ffe1a8567379",
+   "bytes": 137108
   },
   "levels/northern_islands.webp": {
    "sha256": "c5e45a12bc017f39de13d9b4b8500362e4f9c80c11f7da675ffe3a981d6e9f2c",
@@ -128,8 +140,8 @@
    "bytes": 1144092
   },
   "levels/south_eastern_city.json": {
-   "sha256": "8ccd14a38d12a896d9ace670c7d48bd53785f6f0e37a795c2d04a23a13e598f9",
-   "bytes": 277499
+   "sha256": "a8322a9492994f946ef8db9024e526f72befc5ddb8677c7e8f1431e77cdcf373",
+   "bytes": 277545
   },
   "levels/south_eastern_city.lines.json": {
    "sha256": "201792a398b8eff85ddaf0b6d4a02bb031f0f1d6fe737f8046f7d0ca13362b01",
@@ -138,6 +150,10 @@
   "levels/south_eastern_city.roads.json": {
    "sha256": "a2884e582c37bd32e7ae5c85246a10569717411fb190d3a1ba69de8a193cea69",
    "bytes": 162974
+  },
+  "levels/south_eastern_city.small.webp": {
+   "sha256": "eb13d0ee5b23857f44087642469431592e33546b7e31e7808147ebcfc2c4a6e2",
+   "bytes": 118808
   },
   "levels/south_eastern_city.webp": {
    "sha256": "cedea654753065745b81bc0929817b46471501349d303f799d2d400d29411831",
@@ -882,5 +898,5 @@
    "sha": "f65499df14c7435f2de482a024d796fcabea6d14"
   }
  ],
- "generated": "2026-12-30T21:14:19Z"
+ "generated": "2026-12-31T13:52:46Z"
 }

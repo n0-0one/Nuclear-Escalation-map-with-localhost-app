@@ -9,7 +9,12 @@ export default defineConfig({
   base: "./",
   plugins: [preact()],
   define: { __APP_VERSION__: JSON.stringify(version) },
-  build: { target: "es2022", sourcemap: false, assetsInlineLimit: 0, chunkSizeWarningLimit: 400 },
+  build: {
+    // phones a few years old have to run it too
+    target: ["es2020", "safari14", "chrome87"], sourcemap: false, assetsInlineLimit: 0, chunkSizeWarningLimit: 400,
+    // the app itself, and the light page for phones and tablets
+    rollupOptions: { input: { index: "index.html", phone: "phone.html" } },
+  },
   server: {
     port: 5173,
     strictPort: true,

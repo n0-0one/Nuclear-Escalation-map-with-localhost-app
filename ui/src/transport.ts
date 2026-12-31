@@ -1,6 +1,7 @@
-// Talks to the engine. Inside the desktop app this goes through Tauri;
-// in a browser (development) it goes through the local dev server.
+// Talks to the engine. Inside the desktop app this goes through Tauri; in a
+// browser it goes through the page the app serves (remote.ts).
 
+import * as remote from "./remote";
 import type { Snapshot } from "./types";
 
 const tauri = (window as any).__TAURI_INTERNALS__ as { invoke: (cmd: string, args?: unknown) => Promise<any> } | undefined;
@@ -21,11 +22,7 @@ export async function packJson<T>(path: string): Promise<T> {
 }
 
 export async function command<T = unknown>(cmd: string, args: unknown = {}): Promise<T> {
-  if (tauri) return tauri.invoke("engine", { cmd, args });
-  const response = await fetch("/api/cmd", { method: "POST", body: JSON.stringify({ cmd, args }) });
-  const body = await response.json();
-  if (body.error) throw new Error(body.error);
-  return body.ok as T;
+  return tauri ? tauri.invoke("engine", { cmd, args }) : remote.command<T>(cmd, args);
 }
 
 /** Desktop-only actions (window handling, updates). Resolves to null in a browser. */
@@ -35,8 +32,8 @@ export async function shell<T = unknown>(cmd: string, args: Record<string, unkno
 }
 
 export function subscribe(onSnapshot: (snapshot: Snapshot) => void): () => void {
-  let stopped = false;
   if (tauri) {
+    let stopped = false;
     // Lazy import keeps the Tauri event plumbing out of the browser build path.
     let unlisten: (() => void) | undefined;
     const events = (window as any).__TAURI__?.event;
@@ -49,23 +46,5 @@ export function subscribe(onSnapshot: (snapshot: Snapshot) => void): () => void 
       unlisten?.();
     };
   }
-  let lastSeq = -1;
-  const tick = async () => {
-    if (stopped) return;
-    try {
-      const response = await fetch("/api/snapshot");
-      const snapshot: Snapshot = await response.json();
-      if (snapshot.seq !== lastSeq) {
-        lastSeq = snapshot.seq;
-        onSnapshot(snapshot);
-      }
-    } catch {
-      /* dev server not running yet */
-    }
-    setTimeout(tick, document.hidden ? 1000 : 300);
-  };
-  tick();
-  return () => {
-    stopped = true;
-  };
+  return remote.follow("live", (body) => onSnapshot(body.snapshot));
 }

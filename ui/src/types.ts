@@ -42,7 +42,7 @@ export interface Variant {
 }
 export interface Level {
   id: string; level: string; name: string; bounds: [number, number, number, number]; water: number;
-  grid_step?: [number, number]; variants: Variant[]; image?: string; image_url?: string; roads?: string;
+  grid_step?: [number, number]; variants: Variant[]; image?: string; /** Half the size, for phones. */ image_small?: string; image_url?: string; roads?: string;
   /** Roads for drawing: `levels/<file>` with a `RoadLines` object. */
   lines?: string;
   terrain?: { image: string; w: number; h: number; min_m: number; step_m: number; water: number };

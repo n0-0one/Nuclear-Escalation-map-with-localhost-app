@@ -58,7 +58,8 @@
   ],
   "image": {
     "size": 4096,
-    "quality": 92
+    "quality": 92,
+    "small_quality": 80
   },
   "terrain": {
     "max_size": 2048

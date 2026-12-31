@@ -363,6 +363,7 @@ def pack_images(level: str, assets: dict, source: Path | None, out: Path, config
     """Convert level artwork. Returns the fields to merge into the level file."""
     result: dict = {}
     image_out = out / f"{level}.webp"
+    small_out = out / f"{level}.small.webp"
     height_out = out / f"{level}.height.webp"
     if source and assets.get("image") and (source / assets["image"]).exists():
         from PIL import Image
@@ -374,8 +375,17 @@ def pack_images(level: str, assets: dict, source: Path | None, out: Path, config
             if max(image.size) > size:
                 image = image.resize((size, size), Image.LANCZOS)
             image.save(image_out, "WEBP", quality=config["image"]["quality"], method=6)
+        small_out.unlink(missing_ok=True)
     if image_out.exists():
         result["image"] = image_out.name
+        # half the size for phones, which would only shrink the big one
+        if not small_out.exists():
+            from PIL import Image
+
+            with Image.open(image_out) as image:
+                half = image.convert("RGB").resize((image.width // 2, image.height // 2), Image.LANCZOS)
+                half.save(small_out, "WEBP", quality=config["image"].get("small_quality", 80), method=6)
+        result["image_small"] = small_out.name
 
     if source and assets.get("height") and assets.get("height_meta"):
         height_src, meta_src = source / assets["height"], source / assets["height_meta"]

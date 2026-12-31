@@ -233,6 +233,11 @@ export interface SiteState {
 export const BUILDING_SLOT = 1000;
 const ARMED_CATS = new Set(["long_sam", "short_sam", "sam_cover", "spaa_cover", "ship"]);
 
+/** Parts of the battle as signals of their own: on a phone most of them stay the same from one picture to the next. */
+const liveUnits = computed(() => (live.value ? snapshot.value!.units : null));
+const liveOwners = computed(() => (live.value ? snapshot.value!.owners : null));
+const liveShips = computed(() => (live.value ? snapshot.value!.ships : null));
+
 /** Per-site roll-up of unit states for the current battle. */
 export const siteStates = computed<Map<number, SiteState>>(() => {
   const out = new Map<number, SiteState>();
@@ -243,10 +248,9 @@ export const siteStates = computed<Map<number, SiteState>>(() => {
     const total = site.units.filter((u) => (u.e >> bit) & 1).length;
     out.set(si, { alive: total, total, destroyed: false, disarmed: false, visible: 0, units: new Map(), buildings: new Map(), repairIn: null, owner: site.team, captured: false, captureProof: null, p: site.p, ship: null });
   });
-  const s = snapshot.value;
   const units = core.value?.units ?? {};
-  if (s && live.value) {
-    for (const [si, slot, status, proof, visible, eta] of s.units) {
+  if (liveUnits.value) {
+    for (const [si, slot, status, proof, visible, eta] of liveUnits.value) {
       const state = out.get(si);
       if (!state) continue;
       if (slot >= BUILDING_SLOT) {
@@ -257,14 +261,14 @@ export const siteStates = computed<Map<number, SiteState>>(() => {
       if (status === "destroyed") state.alive -= 1;
       if (visible) state.visible += 1;
     }
-    for (const [si, owner, proof] of s.owners ?? []) {
+    for (const [si, owner, proof] of liveOwners.value ?? []) {
       const state = out.get(si);
       if (!state) continue;
       state.owner = owner;
       state.captured = owner !== v.sites[si].team;
       state.captureProof = proof;
     }
-    for (const ship of s.ships ?? []) {
+    for (const ship of liveShips.value ?? []) {
       const state = out.get(ship.site);
       if (!state) continue;
       state.ship = ship;
@@ -341,14 +345,15 @@ snapshot.subscribe((s) => {
 });
 
 let started = false;
-export function start() {
+/** Loads the data and follows the battle. `news`: where the pictures of it come from. */
+export function start(news: (onSnapshot: (s: Snapshot) => void) => unknown = subscribe) {
   if (started) return;
   started = true;
   packJson<Core>("core.json")
     .then((c) => (core.value = c))
     .catch((e) => (loadError.value = `The map data could not be loaded (${e.message}).`));
   packJson<Manifest>("manifest.json").then((m) => (manifest.value = m)).catch(() => {});
-  subscribe((s) => (snapshot.value = s));
+  news((s) => (snapshot.value = s));
   (window as any).__TAURI__?.event?.listen("data-updated", (event: { payload: string }) => {
     notice.value = `New map data for game version ${event.payload} is ready.`;
     noticeRestart.value = true;
