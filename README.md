@@ -25,12 +25,12 @@
 
 ## Download
 
-| You have | Take this from the [latest release](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest) |
+| You have | Click to download the [latest version](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest) |
 |---|---|
-| **Windows 10 or 11** | `Nuclear-Thunder-Live-Setup.exe`, the installer. It installs for your user only and needs no administrator rights. |
-| **Windows**, but you do not want to install anything | `Nuclear-Thunder-Live-Portable.zip`. Unpack it and start the program in it. |
-| **Linux or Steam Deck**, any distribution from 2022 or newer | `Nuclear-Thunder-Live-Linux.AppImage`. Allow it to run (right click → Properties → *executable*, or `chmod +x`) and open it. |
-| **Ubuntu, Debian or Mint**, and you prefer a package | `Nuclear-Thunder-Live-Linux.deb` |
+| **Windows 10 or 11** | **[Nuclear-Thunder-Live-Setup.exe](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest/download/Nuclear-Thunder-Live-Setup.exe)**, the installer. It installs for your user only and needs no administrator rights. |
+| **Windows**, but you do not want to install anything | **[Nuclear-Thunder-Live-Portable.zip](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest/download/Nuclear-Thunder-Live-Portable.zip)**. Unpack it and start the program in it. |
+| **Linux or Steam Deck**, any distribution from 2022 or newer | **[Nuclear-Thunder-Live-Linux.AppImage](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest/download/Nuclear-Thunder-Live-Linux.AppImage)**. Allow it to run (right click → Properties → *executable*, or `chmod +x`) and open it. |
+| **Ubuntu, Debian or Mint**, and you prefer a package | **[Nuclear-Thunder-Live-Linux.deb](https://github.com/n0-0one/Nuclear-Escalation-map-with-localhost-app/releases/latest/download/Nuclear-Thunder-Live-Linux.deb)** |
 | **iPhone, iPad or Android** | Nothing. Start the app on the PC, click the phone at the top right and scan the code. |
 | **Just a browser** | Nothing. Open the [browser version](docs/guide.md#in-the-browser) in Chrome, Edge or Firefox on the PC that runs the game and click *Connect*. |
 
