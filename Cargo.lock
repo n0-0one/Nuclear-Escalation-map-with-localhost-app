@@ -1976,11 +1976,13 @@ dependencies = [
 name = "ntl-engine"
 version = "3.0.1"
 dependencies = [
+ "flate2",
  "if-addrs",
  "qrcodegen",
  "serde",
  "serde_json",
  "ureq",
+ "zip",
 ]
 
 [[package]]

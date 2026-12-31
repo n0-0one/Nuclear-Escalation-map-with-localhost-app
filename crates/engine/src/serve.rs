@@ -65,11 +65,13 @@ pub struct Around {
     /// firewall. Returns what may still keep them out.
     pub prepare: Box<dyn Fn() -> Option<String> + Send + Sync>,
     pub remember: Box<dyn Fn(&Memory) + Send + Sync>,
+    /// Commands of the interface that neither the engine nor this page knows.
+    pub more: Box<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>,
 }
 
 impl Default for Around {
     fn default() -> Around {
-        Around { prepare: Box::new(|| None), remember: Box::new(|_| {}) }
+        Around { prepare: Box::new(|| None), remember: Box::new(|_| {}), more: Box::new(|_, _| None) }
     }
 }
 
@@ -167,8 +169,15 @@ impl Doors {
         }))
     }
 
-    /// What the interface can ask for. None: not something this part does.
-    pub fn command(&self, name: &str) -> Option<Result<Value, String>> {
+    /// Everything the interface can ask for.
+    pub fn command(&self, name: &str, args: Value) -> Result<Value, String> {
+        if let Some(done) = self.share(name).or_else(|| (self.0.around.more)(name, &args)) {
+            return done;
+        }
+        self.0.host.command(name, args)
+    }
+
+    fn share(&self, name: &str) -> Option<Result<Value, String>> {
         match name {
             "share_status" => {}
             "share_open" => {
@@ -537,8 +546,7 @@ impl Doors {
                 if guest.is_some() && !GUEST_COMMANDS.contains(&name) {
                     return json_answer(403, &json!({"error": "Only the app itself can do that"}));
                 }
-                let done = self.command(name).unwrap_or_else(|| self.0.host.command(name, parsed.get("args").cloned().unwrap_or_default()));
-                json_answer(200, &match done {
+                json_answer(200, &match self.command(name, parsed.get("args").cloned().unwrap_or_default()) {
                     Ok(value) => json!({ "ok": value }),
                     Err(error) => json!({ "error": error }),
                 })

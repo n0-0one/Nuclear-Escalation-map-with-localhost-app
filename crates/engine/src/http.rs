@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const MOST_HEAD: usize = 16 * 1024;
+/// Pictures for a problem report are big, but only this computer sends those.
 const MOST_BODY: usize = 1024 * 1024;
+const MOST_BODY_HERE: usize = 48 * 1024 * 1024;
 const MOST_CONNECTIONS: usize = 96;
 /// A browser keeps its connection for the next request this long.
 const IDLE: Duration = Duration::from_secs(40);
@@ -66,7 +68,7 @@ impl Request {
             return None; // no browser sends these small things in pieces
         }
         let length: usize = request.header("Content-Length").map_or(Some(0), |v| v.parse().ok())?;
-        if length > MOST_BODY {
+        if length > if peer.is_loopback() { MOST_BODY_HERE } else { MOST_BODY } {
             return None;
         }
         while left.len() < length {

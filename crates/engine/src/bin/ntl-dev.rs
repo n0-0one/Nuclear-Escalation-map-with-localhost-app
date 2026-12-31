@@ -4,18 +4,24 @@
 //!
 //!   ntl-dev [--data data] [--ui ui/dist] [--port 8777] [--game URL] [--phone]
 //!           [--settings FILE] [--serve-sim LEVEL] [--sim-speed N]
+//!           [--replay FILE] [--speed N]
 //!
 //! `--phone` also lets phones in the same network in, as the app does when the
 //! user switches that on, and prints the address to open.
 //!
+//! `--replay` plays back what a player's game reported: a problem report
+//! (`.zip`) or a recorded battle (`.jsonl`).
+//!
 //! `--serve-sim` plays the game itself on the next port up, so an instance
 //! started with `--game http://127.0.0.1:8778` exercises the real HTTP path.
 
+use ntl_engine::Pack;
 use ntl_engine::host::Host;
 use ntl_engine::http::{Answer, Request, Server};
+use ntl_engine::report::Reporter;
 use ntl_engine::serve::{inside, mime, Around, Doors};
 use ntl_engine::sim::Sim;
-use ntl_engine::Pack;
+use ntl_engine::tape::Tape;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -79,8 +85,15 @@ fn main() {
         given("--game").then(|| arg("--game", "")),
         |_| {},
     );
+    if given("--replay") {
+        let tape = Tape::open(&PathBuf::from(arg("--replay", ""))).expect("a problem report or a recorded battle");
+        println!("Playing back {:.0} seconds", tape.span().1 - tape.span().0);
+        host.play(tape, arg("--speed", "1").parse().unwrap_or(1.0));
+    }
+    let reporter = Reporter { host: host.clone(), folders: vec![std::env::temp_dir().join("ntl-reports")], about: Box::new(|| serde_json::json!({ "version": "development" })), files: Vec::new() };
+    let around = Around { more: Box::new(move |name, args| reporter.command(name, args)), ..Around::default() };
     let files = Box::new(move |name: &str| Some((std::fs::read(inside(&ui, name)?).ok()?, mime(name).to_string())));
-    let doors = Doors::new(host, files, data, "development", given("--key").then(|| arg("--key", "")), Around::default());
+    let doors = Doors::new(host, files, data, "development", given("--key").then(|| arg("--key", "")), around);
     let port = doors.open(given("--phone"), Some(port)).expect("a free port");
     println!("Nuclear Thunder Live development server: http://127.0.0.1:{port}");
     if given("--phone") {

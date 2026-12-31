@@ -2,11 +2,13 @@
 //! background thread and publishes snapshots. The desktop app and the
 //! development server are both thin wrappers around this.
 
+use crate::blackbox::BlackBox;
 use crate::engine::{Engine, Settings};
 use crate::keep::Kept;
 use crate::link::Link;
 use crate::pack::Pack;
 use crate::sim::Sim;
+use crate::tape::Tape;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -44,8 +46,15 @@ struct MarkArgs {
     destroyed: Option<bool>,
 }
 
+/// What is shown instead of the game.
+enum Stage {
+    Sim(Box<Sim>),
+    /// A recorded battle, and where on it we are.
+    Tape(Tape, f64),
+}
+
 struct Demo {
-    sim: Sim,
+    stage: Stage,
     speed: f64,
     last_hud: i64,
 }
@@ -77,6 +86,7 @@ struct Inner {
     game_base: Option<String>,
     /// When the battle was last written down.
     kept_at: f64,
+    black_box: BlackBox,
 }
 
 impl Inner {
@@ -166,6 +176,7 @@ impl Host {
                 recorder: None,
                 game_base,
                 kept_at: 0.0,
+                black_box: BlackBox::default(),
             })),
             published: Arc::new((Mutex::new(1), Condvar::new())),
             link: Arc::new(Mutex::new(link)),
@@ -194,30 +205,50 @@ impl Host {
             };
             let polled = (!in_demo).then(|| {
                 let mut link = self.link.lock().unwrap();
-                let frame = link.poll();
+                let (frame, seen) = link.poll();
                 let pages = if record { Recorder::read(&link) } else { Vec::new() };
-                (frame, pages)
+                (frame, seen, pages)
             });
             let (picture, pause) = {
                 let mut guard = self.inner.lock().unwrap();
                 let inner = &mut *guard;
+                // On a tape the time is the tape's.
+                let mut moment = now;
                 let frame = match &mut inner.demo {
-                    Some(demo) => {
+                    Some(Demo { stage: Stage::Tape(tape, t), speed, .. }) => {
+                        *t += dt * *speed;
+                        moment = *t;
+                        let mut last = None;
+                        while let Some((at, frame)) = tape.next(*t) {
+                            if let Some((at, frame)) = last.replace((at, frame)) {
+                                inner.engine.ingest(&frame, at);
+                            }
+                        }
+                        match last {
+                            Some((at, frame)) => {
+                                moment = at;
+                                frame
+                            }
+                            None => crate::telemetry::Frame { reachable: true, ..Default::default() },
+                        }
+                    }
+                    Some(Demo { stage: Stage::Sim(sim), speed, last_hud }) => {
                         // Advance in small steps so fast-forward stays stable.
-                        let mut remaining = dt * demo.speed;
+                        let mut remaining = dt * *speed;
                         while remaining > 0.0 {
                             let step = remaining.min(0.4);
-                            demo.sim.step(step);
+                            sim.step(step);
                             remaining -= step;
                         }
-                        let frame = demo.sim.frame(demo.last_hud);
-                        demo.last_hud = demo.sim.last_hud_id();
+                        let frame = sim.frame(*last_hud);
+                        *last_hud = sim.last_hud_id();
                         frame
                     }
                     // The demo was stopped a moment ago: ask the game on the next round.
                     None => match polled {
                         None => continue,
-                        Some((frame, pages)) => {
+                        Some((frame, seen, pages)) => {
+                            inner.black_box.note(now, &seen);
                             if let Some(recorder) = &mut inner.recorder {
                                 recorder.write(now, pages);
                                 if recorder.bytes > RECORD_LIMIT {
@@ -229,7 +260,7 @@ impl Host {
                     },
                 };
                 let colours = inner.engine.settings().learned_colours;
-                inner.engine.ingest(&frame, now);
+                inner.engine.ingest(&frame, moment);
                 if inner.demo.is_none() {
                     if inner.engine.settings().learned_colours != colours {
                         inner.save_settings();
@@ -244,7 +275,10 @@ impl Host {
                     snapshot: &snapshot,
                     demo: inner.demo.as_ref().map(|d| DemoState {
                         speed: d.speed,
-                        t: d.sim.t.round(),
+                        t: match &d.stage {
+                            Stage::Sim(sim) => sim.t.round(),
+                            Stage::Tape(_, t) => t.round(),
+                        },
                     }),
                     recording: inner
                         .recorder
@@ -279,6 +313,17 @@ impl Host {
         }
     }
 
+    /// Shows a recorded battle instead of the game.
+    pub fn play(&self, tape: Tape, speed: f64) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.keep_battle();
+        let settings = inner.engine.settings().clone();
+        inner.engine = Engine::new(inner.engine.pack.clone());
+        inner.engine.set_settings(settings);
+        let from = tape.span().0;
+        inner.demo = Some(Demo { stage: Stage::Tape(tape, from), speed, last_hud: 0 });
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
         self.inner.lock().unwrap().keep_battle();
@@ -293,6 +338,11 @@ impl Host {
         let (number, news) = &*self.published;
         let number = number.lock().unwrap();
         *news.wait_timeout_while(number, longest, |n| *n <= since).unwrap().0
+    }
+
+    /// What the game has reported in the last minutes, as JSON lines.
+    pub fn black_box(&self) -> String {
+        self.inner.lock().unwrap().black_box.write_out()
     }
 
     pub fn pack(&self) -> Arc<Pack> {
@@ -369,7 +419,7 @@ impl Host {
                 inner.keep_battle();
                 inner.engine.reset_battle();
                 inner.demo = Some(Demo {
-                    sim: Sim::new(pack, level, variant, era, team, seed),
+                    stage: Stage::Sim(Box::new(Sim::new(pack, level, variant, era, team, seed))),
                     speed: demo.speed.clamp(0.25, 20.0),
                     last_hud: 0,
                 });
@@ -381,12 +431,18 @@ impl Host {
                     .and_then(Value::as_f64)
                     .ok_or("speed missing")?;
                 if let Some(demo) = &mut inner.demo {
-                    demo.speed = speed.clamp(0.25, 20.0);
+                    demo.speed = speed.clamp(0.0, 60.0);
                 }
                 Ok(Value::Null)
             }
             "demo_stop" => {
-                if inner.demo.take().is_some() {
+                if let Some(demo) = inner.demo.take() {
+                    if matches!(demo.stage, Stage::Tape(..)) {
+                        // the tape had a time of its own
+                        let settings = inner.engine.settings().clone();
+                        inner.engine = Engine::new(inner.engine.pack.clone());
+                        inner.engine.set_settings(settings);
+                    }
                     inner.engine.reset_battle();
                     let kept = inner.battle_path().and_then(|path| Kept::read(&path));
                     inner.engine.expect(kept);

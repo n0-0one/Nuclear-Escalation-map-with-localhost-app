@@ -64,6 +64,12 @@ impl Link {
         self.get(path)
     }
 
+    /// Reads a page and keeps it for the black box.
+    fn page(&self, name: &'static str, path: &str, pages: &mut Pages) -> Option<()> {
+        pages.push((name, self.get(path)?));
+        Some(())
+    }
+
     /// Raw bytes of the game's own map picture, for maps the app has no art for.
     pub fn map_image(&self) -> Option<Vec<u8>> {
         let response = self
@@ -84,54 +90,59 @@ impl Link {
     }
 
     /// One poll. Fast-changing pages are read every time, slow ones in turn.
-    pub fn poll(&mut self) -> Frame {
+    /// Also returns the pages as they were.
+    pub fn poll(&mut self) -> (Frame, Pages) {
         self.tick += 1;
-        let mut frame = Frame::default();
-        let Some(objects) = self.get("/map_obj.json") else {
+        let mut pages = Pages::new();
+        if self.page("/map_obj.json", "/map_obj.json", &mut pages).is_none() {
             // Not running, or too busy to answer. A restarted game numbers its
             // messages from 1 again, so ask for all of them next time; the
             // engine skips the ones it has had.
             self.last_dmg = 0;
             self.quiet = true;
-            return frame;
-        };
-        frame.reachable = true;
-        frame.objects = telemetry::parse_map_obj(&objects);
-        let quiet = frame.objects.as_ref().map_or(true, |list| list.len() < 2);
+            return (Frame::default(), pages);
+        }
+        let quiet = telemetry::parse_map_obj(&pages[0].1).map_or(true, |list| list.len() < 2);
         // Positions mean nothing without the bounds of the map they are on.
         if self.tick % 4 == 1 || (self.quiet && !quiet) {
-            frame.map_info = self
-                .get("/map_info.json")
-                .and_then(|t| telemetry::parse_map_info(&t));
+            self.page("/map_info.json", "/map_info.json", &mut pages);
         }
         self.quiet = quiet;
         if self.tick % 2 == 0 {
-            if let Some(lines) = self
-                .get(&format!("/hudmsg?lastEvt=0&lastDmg={}", self.last_dmg))
-                .and_then(|t| telemetry::parse_hudmsg(&t))
-            {
-                if let Some(max) = lines.iter().map(|l| l.id).max() {
-                    self.last_dmg = self.last_dmg.max(max);
-                }
-                frame.hud = lines;
-            }
+            self.page("/hudmsg", &format!("/hudmsg?lastEvt=0&lastDmg={}", self.last_dmg), &mut pages);
         }
         match self.tick % 8 {
-            3 => {
-                frame.vehicle = self
-                    .get("/indicators")
-                    .and_then(|t| telemetry::parse_indicators(&t))
-            }
-            5 => frame.flight = self.get("/state").and_then(|t| telemetry::parse_state(&t)),
-            7 => {
-                frame.mission_status = self
-                    .get("/mission.json")
-                    .and_then(|t| telemetry::parse_mission(&t))
-            }
+            3 => self.page("/indicators", "/indicators", &mut pages),
+            5 => self.page("/state", "/state", &mut pages),
+            7 => self.page("/mission.json", "/mission.json", &mut pages),
+            _ => None,
+        };
+        let frame = frame_of(pages.iter().map(|(name, text)| (*name, text.as_str())));
+        if let Some(max) = frame.hud.iter().map(|l| l.id).max() {
+            self.last_dmg = self.last_dmg.max(max);
+        }
+        (frame, pages)
+    }
+}
+
+/// What the game answered: the page and its text.
+pub type Pages = Vec<(&'static str, String)>;
+
+/// Reads the pages of one poll, live ones or recorded ones.
+pub fn frame_of<'a>(pages: impl IntoIterator<Item = (&'a str, &'a str)>) -> Frame {
+    let mut frame = Frame::default();
+    for (path, text) in pages {
+        match path.split('?').next().unwrap_or("") {
+            "/map_obj.json" => (frame.reachable, frame.objects) = (true, telemetry::parse_map_obj(text)),
+            "/map_info.json" => frame.map_info = telemetry::parse_map_info(text),
+            "/hudmsg" => frame.hud = telemetry::parse_hudmsg(text).unwrap_or_default(),
+            "/indicators" => frame.vehicle = telemetry::parse_indicators(text),
+            "/state" => frame.flight = telemetry::parse_state(text),
+            "/mission.json" => frame.mission_status = telemetry::parse_mission(text),
             _ => {}
         }
-        frame
     }
+    frame
 }
 
 impl Default for Link {
