@@ -7,7 +7,7 @@
  },
  "terrain_source": {
   "repository": "majorlier/nuclear-thunder-interactive-map",
-  "commit": "b6886becbcb1c20625648626359c1fbb602f0989",
+  "commit": "d6fa14c5f8600cb245b7eea156ef089f927298a7",
   "files": {
    "air_kamchatka_map.png": "47c60132eeae179960423084ca7b7b610541f494",
    "air_northern_islands_map.png": "0fbab328f1592496d9f1151272007ebc2d5d1b9a",
@@ -28,16 +28,7 @@
    "terrain_meta.json": "63c3ac38de6cda024082b635b909c4124eaa32b8"
   }
  },
- "pending_game_changes": [
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/air_archipelago_mirror_nuclear_escalation_tdm.blkx",
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/air_archipelago_nuclear_escalation_tdm.blkx",
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/air_kamchatka_mirror_nuclear_escalation_tdm.blkx",
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/air_kamchatka_nuclear_escalation_tdm.blkx",
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/air_south_eastern_city_mirror_nuclear_escalation_tdm.blkx",
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/air_south_eastern_city_nuclear_escalation_tdm.blkx",
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/northern_islands_mirror_nuclear_escalation_tdm.blkx",
-  "mis.vromfs.bin_u/gamedata/missions/cta/planes/nuclear_escalation/northern_islands_nuclear_escalation_tdm.blkx"
- ],
+ "pending_game_changes": [],
  "files": {
   "core.json": {
    "sha256": "f0a8686691fef936b198a83bd00fbfb5de254869f1e6717d427670ac67404c39",
@@ -898,5 +889,5 @@
    "sha": "f65499df14c7435f2de482a024d796fcabea6d14"
   }
  ],
- "generated": "2026-12-31T17:45:45Z"
+ "generated": "2027-01-02T11:45:42Z"
 }
